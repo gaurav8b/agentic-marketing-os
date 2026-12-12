@@ -1,5 +1,7 @@
 """Bounded planner/executor: dynamically select specialists and run a validated plan."""
 import json
+import time
+from evaluation import evaluate
 from agents import AGENTS
 from tools_registry import research_context, campaign_math
 from marketing_skills import SKILLS
@@ -22,6 +24,17 @@ def validate(plan):
     return plan
 
 def run(objective, ask, mock=False):
+    started = time.monotonic()
+    calls = 0
+    original_ask = ask
+    def ask(*args):
+        nonlocal calls
+        if calls >= 90 or time.monotonic()-started > 600:
+            raise RuntimeError("Execution budget exhausted; run incomplete")
+        calls += 1
+        return original_ask(*args)
+    assessments = {}
+    evidence_by_task = {}
     # Planner chooses a subset of the pool and orders its dependencies.
     if mock:
         plan = [{"id":str(i), "agent":a, "task":s, "depends_on":[str(i-1)] if i else []}
@@ -45,11 +58,28 @@ def run(objective, ask, mock=False):
             prompt += "\nIllustrative scenario: " + json.dumps(scenario)
         result = ask(task["agent"], skill, prompt)
         if not mock:
-            # One bounded review/revision per task, no unbounded loops.
-            review = ask("Reviewer", "Identify concrete defects and missing evidence. Return PASS if none.", result)
-            yield "Review "+task["id"], review
-            if review.strip().upper() != "PASS":
-                result = ask(task["agent"], skill, prompt+"\nDraft: "+result+"\nReview: "+review)
+            # Evaluate, revise, and evaluate again.
+            for attempt in range(3):
+                review = evaluate(ask, objective, task["task"], result, evidence)
+                yield "Evaluation "+task["id"]+"."+str(attempt), json.dumps(review)
+                if review["passed"] or attempt == 2:
+                    break
+                result = ask(task["agent"], skill, prompt+"\nDraft: "+result+"\nDefects: "+json.dumps(review["defects"]))
+            assessments[task["id"]] = review
+        evidence_by_task[task["id"]] = evidence
         results[task["id"]] = result
         yield task["agent"], result
-    yield "Supervisor", ask("Supervisor", "Consolidate drafts, identify missing evidence and next actions. Do not claim publication or real-world results.", json.dumps({"objective":objective,"results":results}))
+    context = json.dumps({"objective":objective,"results":results,"assessments":assessments})
+    draft = ask("Supervisor", "Consolidate drafts, identify missing evidence and next actions. Do not claim publication or real-world results.", context)
+    if not mock:
+        for attempt in range(2):
+            final_eval = evaluate(ask, objective, "Complete campaign deliverable", draft, evidence_by_task)
+            yield "Campaign evaluation "+str(attempt), json.dumps(final_eval)
+            if final_eval["passed"] or attempt == 1:
+                break
+            draft = ask("Supervisor", "Revise only the identified defects; disclose unresolved gaps.", context+"\nDraft: "+draft+"\nEvaluation: "+json.dumps(final_eval))
+        status = "rubric_pass" if final_eval["passed"] and all(x["passed"] for x in assessments.values()) else "incomplete"
+        yield "Run status", json.dumps({"status":status,"model_calls":calls,"elapsed_seconds":round(time.monotonic()-started,2),"human_review_required":True})
+    else:
+        yield "Run status", "Simulation only; quality not evaluated."
+    yield "Supervisor", draft
