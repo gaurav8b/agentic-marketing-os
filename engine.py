@@ -1,0 +1,40 @@
+"""Bounded planner/executor: dynamically select specialists and run a validated plan."""
+import json
+from agents import AGENTS
+
+def validate(plan):
+    # Dependencies must refer to earlier tasks; this prevents cycles.
+    if not isinstance(plan, list) or not 1 <= len(plan) <= 12:
+        raise ValueError("Expected 1–12 tasks")
+    seen = set()
+    for task in plan:
+        if not isinstance(task, dict) or task.get("agent") not in AGENTS:
+            raise ValueError("Unknown specialist")
+        ident = task.get("id")
+        deps = task.get("depends_on", [])
+        if not isinstance(ident, str) or ident in seen or not isinstance(deps, list) or any(d not in seen for d in deps):
+            raise ValueError("Invalid task dependencies")
+        if not isinstance(task.get("task"), str) or not task["task"].strip():
+            raise ValueError("Missing task")
+        seen.add(ident)
+    return plan
+
+def run(objective, ask, mock=False):
+    # Planner chooses a subset of the pool and orders its dependencies.
+    if mock:
+        plan = [{"id":str(i), "agent":a, "task":s, "depends_on":[str(i-1)] if i else []}
+                for i,(a,s) in enumerate(AGENTS.items())]
+    else:
+        raw = ask("Planner", "Return only a JSON array of tasks with id, agent, task, depends_on. Choose relevant agents from: "+json.dumps(AGENTS)+". Dependencies must precede tasks. Maximum 12. Include compliance for campaign drafts.", objective)
+        plan = json.loads(raw.strip().removeprefix("```json").removesuffix("```").strip())
+    validate(plan)
+    yield "Plan", json.dumps(plan, indent=2)
+    results = {}
+    for task in plan:
+        # Only declared dependencies are supplied to each specialist.
+        context = {d:results[d] for d in task.get("depends_on", [])}
+        prompt = json.dumps({"objective":objective,"task":task["task"],"prior_drafts":context})
+        result = ask(task["agent"], AGENTS[task["agent"]], prompt)
+        results[task["id"]] = result
+        yield task["agent"], result
+    yield "Supervisor", ask("Supervisor", "Consolidate drafts, identify missing evidence and next actions. Do not claim publication or real-world results.", json.dumps({"objective":objective,"results":results}))
