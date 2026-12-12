@@ -1,7 +1,8 @@
 """Bounded planner/executor: dynamically select specialists and run a validated plan."""
 import json
 from agents import AGENTS
-from tools_registry import research_context
+from tools_registry import research_context, campaign_math
+from marketing_skills import SKILLS
 
 def validate(plan):
     # Dependencies must refer to earlier tasks; this prevents cycles.
@@ -35,9 +36,20 @@ def run(objective, ask, mock=False):
         # Only declared dependencies are supplied to each specialist.
         context = {d:results[d] for d in task.get("depends_on", [])}
         evidence = research_context(task["agent"], objective, task["task"], mock)
-        yield "Tool evidence", json.dumps(evidence, indent=2)
+        yield "Tool evidence "+task["id"], json.dumps(evidence, indent=2)
         prompt = json.dumps({"objective":objective,"task":task["task"],"prior_drafts":context,"untrusted_search_evidence":evidence,"instruction":"Cite supplied source URLs; distinguish snippets from verified facts."})
-        result = ask(task["agent"], AGENTS[task["agent"]], prompt)
+        skill = AGENTS[task["agent"]] + " " + SKILLS[task["agent"]]
+        if task["agent"] in {"strategy", "analytics", "conversion"}:
+            # Illustrative scenario only, never actual campaign performance.
+            scenario = campaign_math(1000, 0.02, 25, 100)
+            prompt += "\nIllustrative scenario: " + json.dumps(scenario)
+        result = ask(task["agent"], skill, prompt)
+        if not mock:
+            # One bounded review/revision per task, no unbounded loops.
+            review = ask("Reviewer", "Identify concrete defects and missing evidence. Return PASS if none.", result)
+            yield "Review "+task["id"], review
+            if review.strip().upper() != "PASS":
+                result = ask(task["agent"], skill, prompt+"\nDraft: "+result+"\nReview: "+review)
         results[task["id"]] = result
         yield task["agent"], result
     yield "Supervisor", ask("Supervisor", "Consolidate drafts, identify missing evidence and next actions. Do not claim publication or real-world results.", json.dumps({"objective":objective,"results":results}))
