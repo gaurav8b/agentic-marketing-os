@@ -1,6 +1,7 @@
 """Bounded planner/executor: dynamically select specialists and run a validated plan."""
 import json
 from agents import AGENTS
+from tools_registry import research_context
 
 def validate(plan):
     # Dependencies must refer to earlier tasks; this prevents cycles.
@@ -33,7 +34,9 @@ def run(objective, ask, mock=False):
     for task in plan:
         # Only declared dependencies are supplied to each specialist.
         context = {d:results[d] for d in task.get("depends_on", [])}
-        prompt = json.dumps({"objective":objective,"task":task["task"],"prior_drafts":context})
+        evidence = research_context(task["agent"], objective, task["task"], mock)
+        yield "Tool evidence", json.dumps(evidence, indent=2)
+        prompt = json.dumps({"objective":objective,"task":task["task"],"prior_drafts":context,"untrusted_search_evidence":evidence,"instruction":"Cite supplied source URLs; distinguish snippets from verified facts."})
         result = ask(task["agent"], AGENTS[task["agent"]], prompt)
         results[task["id"]] = result
         yield task["agent"], result
