@@ -4,4 +4,4 @@ Daily: collect authorized analytics, Bing impressions and clicks, site availabil
 
 Acceptance: test missing analytics, low traffic, low conversion, missing revenue attribution, insufficient sample size, outages, recovery, rejected approval and rollback. Never fabricate metrics or claim monitoring is active without a working scheduler and data connection.
 
-Status: specification only; scheduler, analytics connectors and optimization execution not yet implemented.
+Implemented subset: see README for the opt-in worker, reachability checks, Plausible metrics and weekly recommendations. Conversion attribution, automatic experiments and rollback remain open.

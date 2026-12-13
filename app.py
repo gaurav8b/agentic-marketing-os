@@ -1,161 +1,417 @@
-"""Campaign workspace. Provider configuration is separate from campaign work."""
-import os
-import json
-import logging
-import hashlib
+"""Local single-operator marketing workspace."""
+
+from urllib.parse import urlsplit
+import asyncio, csv, hashlib, io, json, os, zipfile
 from pathlib import Path
+from filelock import FileLock, Timeout
 import streamlit as st
+import streamlit.components.v1 as components
+from affiliate_execution import campaign
+from autonomous import run as act, save
 from engine import run
 from gateway import make_gateway
+from mcp_gateway import ResearchGateway
+from monitor import ROOT, tick
+from publishing import package, host, digest, publish
+from research import lookup
+from execution_tools import read_page
+from workspace import NeedInput
 
 st.set_page_config(page_title="Marketing Workbench", layout="wide")
-st.title("Marketing Workbench")
-mock = st.sidebar.radio("Workspace", ["Practice", "Campaign"]) == "Practice"
-base = "https://openrouter.ai/api/v1"
-provider = "openrouter/free"
-key = os.getenv("OPENROUTER_API_KEY", "")
-with st.sidebar.expander("Service access"):
-    key = st.text_input("Access credential", type="password", value=key)
-    if not mock and st.button("Check access"):
+ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+
+def load(path):
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def identity(*args):
+    return hashlib.sha256(json.dumps(args, sort_keys=True).encode()).hexdigest()
+
+
+def archive(files):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, content in files.items():
+            z.writestr(name, content)
+    return data.getvalue()
+
+
+def observe(folder, version):
+    flag = folder / "enabled"
+    st.subheader("Performance")
+    st.caption(
+        "Daily visits and weekly test suggestions require the local monitoring worker and an existing Plausible connection."
+    )
+    if flag.exists() and flag.read_text() == version:
+        st.info(
+            "Monitoring authorized. Check the latest collection time below to confirm activity."
+        )
+        if st.button("Stop monitoring"):
+            flag.unlink()
+            st.rerun()
+    elif st.button("Authorize daily checks and weekly review"):
+        flag.write_text(version)
+    if (
+        flag.exists()
+        and flag.read_text() == version
+        and st.button("Collect measurements now")
+    ):
         try:
-            if not make_gateway(base, provider, key)("Connection", "Reply OK", "OK").strip():
-                raise ValueError()
-            st.success("Service available")
+            tick(folder, os.getenv("PLAUSIBLE_API_KEY"))
         except Exception:
-            st.error("Service unavailable. Check your access credential.")
-workflow = st.radio("Workspace tools", ["Affiliate execution", "Plan a campaign"])
-if workflow == "Affiliate execution":
-    from affiliate_execution import discover, prepare
-    from execution_tools import deploy_cloudflare, fetch
-    import streamlit.components.v1 as components
-    import io, zipfile
-    goal = st.text_area("Marketing objective", "Find a promising affiliate product, create a landing page optimized for Bing and identify organic traffic opportunities.")
-    product = st.text_input("Product website (optional)",key="product_url")
-    affiliate = st.text_input("Your affiliate link (if available)")
-    project = st.text_input("Hosting project (optional)")
-    if st.button("Research affiliate opportunities",disabled=not bool(key)):
+            st.warning("Check the analytics connection and available reporting dates.")
+    data = load(folder / "observations.json")
+    if data:
+        st.json(data)
+
+
+def show_site(asset, folder):
+    st.subheader("Review your website")
+    components.html(asset["html"], height=580, scrolling=True)
+    for label, k in [
+        ("Search visibility", "seo"),
+        ("Email and social drafts", "collateral"),
+        ("Organic channel priorities", "traffic"),
+        ("Claims review", "review"),
+    ]:
+        with st.expander(label):
+            st.write(asset[k])
+    st.download_button("Download preview", archive(asset["files"]), "preview.zip")
+    release = load(folder / "release.json")
+    if release:
+        st.write("Last publication check", release)
+        if release["status"] == "unverified":
+            if st.checkbox(
+                "I checked hosting and confirmed that this deployment failed"
+            ):
+                if st.button("Clear failed attempt and require fresh approval"):
+                    with FileLock(str(folder / "release.json") + ".lock", timeout=0):
+                        if load(folder / "release.json") == release:
+                            save(
+                                folder / ("failed-" + release["version"] + ".json"),
+                                release,
+                            )
+                            (folder / "release.json").unlink()
+                    st.rerun()
+        if release["status"] == "verified":
+            observe(folder, release["version"])
+    st.subheader("Connect your referral link")
+    st.caption(
+        "The preview uses the product website. Enter your own referral link to prepare a release."
+    )
+    link = st.text_input("Affiliate link", key="link" + folder.name)
+    if not link:
+        return
+    project = st.text_input(
+        "Existing Cloudflare Pages project", key="project" + folder.name
+    )
+    if not project:
+        return
+    index = st.checkbox(
+        "Include an ownership file and submit this page to IndexNow after verification"
+    )
+    script = st.text_input("Optional Plausible script URL")
+    try:
+        site = host(project)
+        files = package(asset, link, site, script, index)
+    except ValueError as e:
+        st.warning(str(e))
+        return
+    version = digest(files, project)
+    st.download_button("Download release", archive(files), "site.zip")
+    st.write("Destination", site)
+    with st.expander("Hosting access"):
+        credentials = {
+            k: st.text_input(label, type="password")
+            for k, label in [
+                ("CLOUDFLARE_ACCOUNT_ID", "Account ID"),
+                ("CLOUDFLARE_API_TOKEN", "Hosting credential"),
+            ]
+        }
+    approved = st.checkbox(
+        "I reviewed the claims, link and integrations. Publish this version to "
+        + site
+        + " on my existing plan with no additional spending.",
+        key=version,
+    )
+    existing = release.get("version") == version
+    if st.button(
+        "Recheck live version" if existing else "Publish website",
+        disabled=not (approved or existing),
+    ):
         try:
-            with st.spinner("Researching real affiliate offers"):
-                st.session_state["offers"] = discover(goal,make_gateway(base,provider,key,False))
+            publish(folder, files, project, version if approved else None, credentials)
+            st.rerun()
+        except NeedInput as e:
+            st.warning(str(e))
         except Exception:
-            logging.exception("Discovery failed")
-            st.warning("Research could not be completed. Check market research access or supply a product website.")
-    if "offers" in st.session_state:
-        selected = st.session_state["offers"].get("product_url")
-        if not product and selected:
-            product = selected
-            st.info("Selected offer: " + selected)
-        st.markdown(st.session_state["offers"]["recommendation"])
-        with st.expander("Research sources"):
-            for source in st.session_state["offers"]["sources"]:
-                st.write(source["url"])
-    if not affiliate:
-        st.info("You can preview the page now. A referral link is required before publication.")
-    if st.button("Prepare website and marketing materials",disabled=not bool(product and key)):
-        st.session_state.pop("execution_asset",None)
-        try:
-            with st.spinner("Reading product information and preparing marketing materials"):
-                st.session_state["execution_asset"]=prepare(goal,product,affiliate,make_gateway(base,provider,key,False), "https://"+project+".pages.dev" if project else "")
-                st.session_state["asset_inputs"]=(goal,product,affiliate,project)
-        except Exception:
-            logging.exception("Preparation failed")
-            st.warning("Preparation stopped. Check the product website and service access.")
-    if "execution_asset" in st.session_state and st.session_state.get("asset_inputs")== (goal,product,affiliate,project):
-        asset=st.session_state["execution_asset"]
-        components.html(asset["html"],height=650,scrolling=True)
-        for label,k in [("Search visibility","seo"),("Marketing collateral","collateral"),("Traffic opportunities","traffic"),("Claims review","review")]:
-            with st.expander(label):
-                st.write(asset[k])
-        buffer=io.BytesIO()
-        with zipfile.ZipFile(buffer,"w") as z:
-            for name,content in asset["files"].items():
-                z.writestr(name,content)
-        st.download_button("Download website",buffer.getvalue(),"website.zip")
-        approved=st.checkbox("I reviewed the claims and approve publication to this hosting project")
-        if st.button("Publish website",disabled=not (approved and project and affiliate and not asset.get("preview_only"))):
+            st.warning(
+                "Publication or submission could not be verified. Check hosting and recheck this version before retrying."
+            )
+
+
+with st.sidebar:
+    st.title("Marketing OS")
+    mode = st.radio(
+        "Workspace",
+        ["Affiliate launch", "Campaign studio", "Connected tools", "Practice"],
+    )
+    with st.expander("Service access"):
+        local = st.checkbox("Use a local model")
+        if local:
+            base = st.text_input("Local service", "http://localhost:11434/v1")
+            model = st.text_input("Installed model")
+            key = st.text_input("Local access if required", type="password")
+            if (
+                urlsplit(base).hostname not in ("localhost", "127.0.0.1")
+                or urlsplit(base).scheme != "http"
+            ):
+                st.error("Use a local HTTP address.")
+                st.stop()
+        else:
+            base = "https://openrouter.ai/api/v1"
+            model = st.text_input("Free model", "openrouter/free")
+            key = st.text_input("OpenRouter key", type="password") or os.getenv(
+                "OPENROUTER_API_KEY"
+            )
+            if model != "openrouter/free" and not model.endswith(":free"):
+                st.stop()
+        brave = st.text_input(
+            "Optional Brave key for an authorized free plan", type="password"
+        ) or os.getenv("BRAVE_SEARCH_API_KEY")
+        servers = load(ROOT / "servers.json")
+        credentials = {
+            name: st.text_input(name + " access", type="password")
+            for name, config in servers.items()
+            if config.get("token_env")
+        }
+        mock = mode == "Practice"
+        ask = (
+            make_gateway(base, model, key, mock)
+            if mock or (model and (local or key))
+            else None
+        )
+        if st.button("Check connection", disabled=not ask or mock):
             try:
-                receipt=deploy_cloudflare(asset["files"],project,approved)
-                url="https://"+project+".pages.dev/"
-                live=fetch(url)
-                if asset["html"].strip()!=live.strip():
-                    st.warning("Publication submitted, but the live page could not be matched to this version.")
-                else:
-                    st.success("Published website verified: "+url)
+                if not ask("Connection", "Reply OK", "OK").strip():
+                    raise ValueError()
+                st.success("Connected")
             except Exception:
-                logging.exception("Publication failed")
-                st.warning("Publication could not be verified. Check hosting access and project settings.")
-        st.caption("Bing indexing submission is not connected. No paid advertising is enabled.")
+                st.error("Check access and model availability.")
+    st.caption("No ad purchases. Use existing free or non-metered services only.")
+    if not ask:
+        st.info(
+            "Connect a writing service under Service access to continue beyond research."
+        )
+    if not mock:
+        recent = [
+            load(p)
+            for p in sorted(
+                ROOT.glob("*/brief.json"), key=lambda p: p.stat().st_mtime, reverse=True
+            )
+        ]
+        for item in [i for i in recent if i["mode"] == mode][:10]:
+            if st.button(item["goal"], key=identity(item)):
+                st.session_state["goal" + mode] = item["goal"]
+                for k, v in item["options"].items():
+                    st.session_state[k] = v
+
+st.title(mode)
+affiliate = mode == "Affiliate launch"
+goal = st.text_input(
+    "Product or category" if affiliate else "What should we accomplish?",
+    key="goal" + mode,
+    max_chars=250 if affiliate else 2000,
+).strip()
+options = {}
+records = None
+if affiliate:
+    with st.expander("Optional sources and recovery"):
+        options["seed"] = st.text_input("Official program URL", key="seed")
+        options["product"] = st.text_input("Product website", key="product")
+        upload = st.file_uploader(
+            "Bing US export with query, clicks, impressions and date columns",
+            type="csv",
+        )
+        if upload:
+            try:
+                records = list(
+                    csv.DictReader(io.StringIO(upload.getvalue().decode("utf-8-sig")))
+                )
+                if (
+                    not records
+                    or len(records) > 200
+                    or not all(
+                        r["query"]
+                        and r["date"]
+                        and 0 <= int(r["clicks"]) <= int(r["impressions"])
+                        for r in records
+                    )
+                ):
+                    raise ValueError()
+                records = [
+                    {k: r[k] for k in ("query", "date", "clicks", "impressions")}
+                    for r in records
+                ]
+            except Exception:
+                st.error("Check columns and counts. Supply up to 200 rows.")
+                st.stop()
+elif mode == "Campaign studio":
+    options["brief"] = st.text_area(
+        "Optional product facts and constraints", key="brief"
+    )
+elif mock:
+    st.warning("Practice only. All drafts are simulated.")
+elif not servers:
+    st.info(
+        "No services connected. Configure trusted read-only tools in the workspace settings file."
+    )
+if not goal:
     st.stop()
-objective = st.text_area("Marketing objective", "Find a promising affiliate product using verified public information. Evaluate its commission terms, audience demand and competition. Prepare a landing page, search visibility plan for Bing, and alternative traffic acquisition plan. Identify any missing access or approvals before publication or spending. Do not invent facts or claim actions were completed when they were not.")
-brief = st.text_area("Product details, website, affiliate terms and target market")
-allow = st.checkbox("Prepare an illustrative campaign if research or product facts are missing")
-if not mock and not os.getenv("BRAVE_SEARCH_API_KEY"):
-    st.info("Independent market research is unavailable. You can still prepare an illustrative campaign.")
-ready = bool(objective.strip()) and (mock or (bool(key) and (allow or (bool(brief.strip()) and bool(os.getenv("BRAVE_SEARCH_API_KEY"))))))
-labels = {"research":"Market research","strategy":"Campaign strategy","seo":"Search visibility","content":"Campaign content","traffic":"Acquisition strategy","analytics":"Measurement plan","conversion":"Conversion improvements","compliance":"Claims and disclosure review","Supervisor":"Campaign summary"}
-folder = Path.home()/".marketing-workbench"
-fingerprint = hashlib.sha256(json.dumps([objective,brief,allow,mock,base,provider]).encode()).hexdigest()
-checkpoint = folder/(fingerprint+".json")
-statefile = checkpoint.with_suffix(".state.json")
-state = {}
-if statefile.exists():
-    try:
-        state = json.loads(statefile.read_text())
-    except (OSError, ValueError):
-        st.warning("Saved progress could not be opened.")
-def persist(state):
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    temp = statefile.with_suffix(".tmp")
-    fd = os.open(temp, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600)
-    with os.fdopen(fd,"w") as f:
-        json.dump(state,f)
-    temp.replace(statefile)
-outputs = []
-if checkpoint.exists():
-    try:
-        outputs = json.loads(checkpoint.read_text())
-    except (OSError, ValueError):
-        st.warning("Previous work could not be opened.")
-def save(items):
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    temp = checkpoint.with_suffix(".tmp")
-    fd = os.open(temp, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600)
-    with os.fdopen(fd,"w") as f:
-        json.dump(items,f)
-    temp.replace(checkpoint)
-if outputs:
-    st.info("Previously saved campaign work is available below.")
-slot = st.empty()
-st.caption("Preparation spending limit: $0.00. Only the free service is enabled; no advertising purchases are made.")
-if slot.button("Resume campaign" if state.get("results") else "Prepare campaign", disabled=not ready):
-    slot.empty()
-    slot.button("Campaign underway", disabled=True, key="running")
+folder = ROOT / identity(mode, goal, options, records)
+folder.mkdir(mode=0o700, exist_ok=True)
+path = folder / "state.json"
+state = load(path)
+if st.button(
+    "Resume" if state else "Start", type="primary", disabled=not affiliate and not ask
+):
+    save(folder / "brief.json", dict(mode=mode, goal=goal, options=options))
     progress = st.empty()
-    fresh = []
     try:
-        for role, result in run(objective+"\nProduct brief: "+brief+("\nIllustrative draft permitted; label assumptions." if allow else ""), make_gateway(base,provider,key,mock),mock,checkpoint=state,persist=persist):
-            if role == "Progress":
-                progress.info("Preparing the next campaign deliverables.")
-            elif role in labels:
-                fresh.append((role,result))
-                save(fresh)
-                progress.info(labels[role]+" prepared.")
-            elif role == "Run status":
-                status = json.loads(result)["status"]
-                if status == "draft_complete":
-                    progress.success("Campaign draft prepared. Review before use.")
+        if affiliate:
+            state = campaign(
+                path,
+                goal,
+                ask,
+                brave,
+                records,
+                progress=lambda name: progress.info("Working on " + name.lower()),
+                **options
+            )
+        else:
+            with FileLock(str(path) + ".lock", timeout=0):
+                if mode == "Connected tools":
+                    gateway = ResearchGateway(servers, credentials)
+                    state = asyncio.run(
+                        act(goal, ask, gateway, path, graded=True, limit=10)
+                    )
                 else:
-                    progress.warning("Some campaign work remains unfinished. Available drafts are saved.")
-        outputs = fresh or outputs
+
+                    def research(agent, objective, task, practice):
+                        if practice or agent not in {"research", "seo", "traffic"}:
+                            return {"status": "not_run"}
+                        if servers:
+                            try:
+                                receipt = asyncio.run(
+                                    act(
+                                        goal + " " + task,
+                                        ask,
+                                        ResearchGateway(servers, credentials),
+                                        folder / (identity(task) + ".json"),
+                                        limit=5,
+                                        graded=True,
+                                    )
+                                )
+                                if receipt["status"] == "complete":
+                                    return dict(
+                                        status="ok",
+                                        sources=[
+                                            dict(
+                                                summary=receipt["summary"],
+                                                receipts=receipt["history"],
+                                            )
+                                        ],
+                                    )
+                            except Exception:
+                                pass
+                        evidence = lookup(goal + " " + task, brave)
+                        pages = []
+                        for hit in evidence["sources"][:4]:
+                            try:
+                                page = read_page(hit["url"])
+                                if len(page["text"]) >= 100:
+                                    pages.append(
+                                        dict(url=hit["url"], text=page["text"][:5000])
+                                    )
+                            except Exception:
+                                continue
+                            if len(pages) == 2:
+                                break
+                        return dict(
+                            evidence,
+                            sources=pages,
+                            status="ok" if pages else "unavailable",
+                        )
+
+                    for role, value in run(
+                        goal + "\n" + options.get("brief", ""),
+                        ask,
+                        mock,
+                        load(path),
+                        lambda x: save(path, x),
+                        research,
+                    ):
+                        if role == "Progress":
+                            progress.info("Preparing campaign materials")
+                        if role == "Supervisor":
+                            save(folder / "summary.json", dict(summary=value))
+                        if role == "Run status":
+                            save(folder / "status.json", json.loads(value))
+                    state = load(path)
+        progress.empty()
+    except Timeout:
+        st.info("This project is already running.")
     except Exception:
-        logging.exception("Campaign execution failed")
-        progress.warning("Campaign preparation stopped. Available drafts are saved.")
-        outputs = fresh or outputs
-    finally:
-        slot.empty()
-        slot.button("Prepare another campaign", key="again")
-for i,(role,result) in enumerate(outputs):
-    with st.expander(labels.get(role,"Campaign work"), expanded=False):
-        st.markdown(result)
-if outputs:
-    st.download_button("Download campaign drafts", "\n\n".join(labels.get(r,"Campaign work")+"\n"+v for r,v in outputs),"campaign.md")
+        state = load(path)
+        st.warning(
+            "Work paused. Check your service connections and resume. Saved results are preserved."
+        )
+results = state.get("results", {})
+if affiliate:
+    for name, reason in state.get("errors", {}).items():
+        st.warning(name + " • " + reason)
+    for name in ("Programs", "Market", "Bing US"):
+        if name in results:
+            with st.expander(name + " · research collected"):
+                for p in results[name].get("pages", []):
+                    st.write(p["url"])
+                st.json(results[name], expanded=False)
+    if "Recommendation" in results:
+        choice = results["Recommendation"]
+        st.subheader(choice["selected"]["name"])
+        st.write(choice["report"]["reason"])
+        st.write(choice["report"]["bing_analysis"])
+        st.json(choice)
+    if "Website" in results:
+        show_site(results["Website"], folder)
+    if state and st.button(
+        "Refresh research and rebuild", disabled=(folder / "release.json").exists()
+    ):
+        with FileLock(str(path) + ".lock", timeout=0):
+            path.unlink(missing_ok=True)
+        st.rerun()
+elif mode == "Connected tools":
+    if state:
+        st.write(state["status"].replace("_", " ").capitalize())
+        if state.get("summary"):
+            st.write(state["summary"])
+        with st.expander("Tool receipts and review"):
+            st.json(state)
+else:
+    status = load(folder / "status.json")
+    if status.get("status") == "incomplete":
+        st.warning("Incomplete. Check research and service access, then resume.")
+    summary = load(folder / "summary.json").get("summary", "")
+    if summary:
+        st.write(summary)
+    for task in state.get("plan", []):
+        if task["id"] in results:
+            with st.expander(task["task"]):
+                st.write(results[task["id"]])
+    if state:
+        with st.expander("Research and quality scores"):
+            st.json({k: state.get(k) for k in ("evidence", "assessments")})
+        st.download_button(
+            "Download drafts", "\n\n".join([summary, *results.values()]), "campaign.md"
+        )
