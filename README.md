@@ -9,7 +9,7 @@ Use Python 3.11+ and Git. You need access to this private GitHub repository and 
 On macOS, open Terminal:
 
 ```sh
-git clone --branch fix/category-search-validation https://github.com/gaurav8b/agentic-marketing-os.git
+git clone --branch main https://github.com/gaurav8b/agentic-marketing-os.git
 cd agentic-marketing-os
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
@@ -30,8 +30,8 @@ Stop Streamlit with Control+C (not Control+Z), then run:
 
 ```sh
 git fetch origin
-git switch fix/category-search-validation
-git pull --ff-only origin fix/category-search-validation
+git switch main
+git pull --ff-only origin main
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m streamlit run app.py --server.address ::1 --server.port 8502
 ```
