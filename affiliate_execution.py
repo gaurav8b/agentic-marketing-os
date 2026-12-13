@@ -175,16 +175,16 @@ def brand_search(goal, programs):
 
 def category_relevant(goal, text):
     """Require category-defining terms; audience overlap alone is not relevance."""
-    category = re.split(r"\\s+for\\s+", goal.lower(), maxsplit=1)[0]
+    category = re.split(r"\s+for\s+", goal.lower(), maxsplit=1)[0]
     words = [
         w.removesuffix("s")
-        for w in re.findall(r"\\w+", category)
+        for w in re.findall(r"\w+", category)
         if w not in {
             "best", "top", "software", "platform", "tool", "service",
             "solution", "app", "system", "product", "small", "business",
         }
     ]
-    haystack = set(re.findall(r"\\w+", text.lower()))
+    haystack = set(re.findall(r"\w+", text.lower()))
     aliases = {
         "email": {"email", "newsletter"},
         "marketing": {"marketing", "campaign", "campaigns", "automation"},
@@ -197,7 +197,7 @@ def search_market(goal, records=None, key=None):
     if records:
         return dict(imported=records, origin="User-provided Bing US observations")
 
-    category = re.split(r"\\s+for\\s+", goal.lower(), maxsplit=1)[0].strip()
+    category = re.split(r"\s+for\s+", goal.lower(), maxsplit=1)[0].strip()
     queries = list(dict.fromkeys([
         goal,
         category + " platforms",
