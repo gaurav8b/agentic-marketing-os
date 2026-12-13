@@ -15,7 +15,7 @@ Objective → planner → validated task plan → specialist pool → tools and 
 - ROADMAP.md and BENCHMARKS.md: development milestones and architecture references.
 
 ## Install and run
-Install Python 3.11+ and Git. Clone the private repository using your authorized GitHub account.
+Install Python 3.11+ and Git. Clone the public repository over HTTPS. No GitHub account, username, password, or personal access token is required to download it. Live model and search services still require their own credentials. If an earlier clone attempt is waiting for credentials, cancel it with Ctrl+C and retry the command below. If the directory already exists, inspect it before retrying; for an existing successful clone, use `git pull` instead.
 
 ```sh
 git clone https://github.com/gaurav8b/agentic-marketing-os.git
