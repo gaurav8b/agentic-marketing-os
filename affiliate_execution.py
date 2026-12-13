@@ -20,29 +20,37 @@ from workspace import NeedInput, execute
 
 
 def collect(queries, key=None, seed=""):
+    """Collect readable research pages; keep failures visible for recovery."""
+    failures = []
+
     def read(url):
         try:
             page = read_page(url)
-            if len(page["text"]) >= 150:
+            text = page.get("text", "").strip()
+            # Some legitimate merchant pages are concise; selection still
+            # requires exact official-page quotes and a numeric commission.
+            if len(text) >= 50:
                 return dict(page, observed=now())
-        except Exception:
-            pass
+            failures.append(f"{url}: extracted only {len(text)} characters")
+        except Exception as exc:
+            failures.append(f"{url}: {type(exc).__name__}: {str(exc)[:180]}")
+        return None
 
     with ThreadPoolExecutor(5) as pool:
         searches = list(pool.map(lambda q: lookup(q, key), queries))
         urls = [seed] if seed else []
-        for i in range(5):
+        for i in range(8):
             for group in searches:
-                if i < len(group["sources"]):
+                if i < len(group.get("sources", [])):
                     urls.append(group["sources"][i]["url"])
-        pages = [p for p in pool.map(read, dict.fromkeys(urls)) if p]
+        pages = [p for p in pool.map(read, dict.fromkeys(u for u in urls if u)) if p]
     if not pages:
-        raise NeedInput(
-            "No pages could be read. Connect search or try a more specific product."
-        )
-    return dict(searches=searches, pages=pages)
-
-
+        providers = sorted({p for group in searches for p in group.get("unavailable", [])})
+        detail = "; ".join(failures[:3]) or "Search providers returned no readable URLs."
+        if providers:
+            detail += " Unavailable providers: " + ", ".join(providers) + "."
+        raise NeedInput("No research pages could be extracted. " + detail)
+    return dict(searches=searches, pages=pages, read_failures=failures[:12])
 def market_reports(goal, key):
     # Short queries often have better coverage than compound research prompts.
     for queries in (
