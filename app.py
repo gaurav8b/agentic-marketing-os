@@ -405,9 +405,37 @@ if affiliate:
     if "Recommendation" in results:
         choice = results["Recommendation"]
         st.subheader(choice["selected"]["name"])
-        st.write(choice["report"]["reason"])
-        st.write(choice["report"]["bing_analysis"])
-        st.json(choice)
+        report = choice["report"]
+        st.write(report["reason"])
+        with st.expander("Compare affiliate terms"):
+            for offer in report["offers"]:
+                st.subheader(offer["name"])
+                st.text(offer["commission"]["quote"])
+                st.text(offer["terms"]["quote"])
+                st.write(offer["commission"]["url"])
+        with st.expander("Demand, growth and competition"):
+            for topic in ("demand", "growth", "competition"):
+                st.subheader(topic.capitalize())
+                st.write(report[topic]["analysis"])
+                st.write(report[topic]["url"])
+        st.subheader("Bing US opportunities")
+        st.write(report["bing_analysis"])
+        st.info(report["limitations"])
+        with st.expander("Recommendation review"):
+            st.caption(
+                "Automated assessment from 0 to 2 per criterion. Verify the sources before publishing."
+            )
+            st.table(
+                [
+                    {"Criterion": k.replace("_", " ").capitalize(), "Score": v}
+                    for k, v in choice["review"]["scores"].items()
+                ]
+            )
+            st.download_button(
+                "Download recommendation and citations",
+                json.dumps(choice, indent=2),
+                "recommendation.json",
+            )
     if "Website" in results:
         show_site(results["Website"], folder)
     if state and st.button(
