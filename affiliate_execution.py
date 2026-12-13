@@ -569,13 +569,14 @@ def campaign(
         {
             "Programs": (
                 [],
-                lambda _: (lambda mcp_pages, fallback: dict(
-                    pages=list({p["url"]: p for p in mcp_pages + fallback["pages"]}.values()),
-                    searches=fallback["searches"],
-                    read_failures=fallback.get("read_failures", []),
-                    mcp_pages=len(mcp_pages),
-                ))(
-                    mcp_program_pages(goal, gateway, ask, project / "mcp-programs.json"),
+                lambda _: (lambda mcp_pages: (
+                    lambda fallback: dict(
+                        pages=list({p["url"]: p for p in mcp_pages + fallback["pages"]}.values()),
+                        searches=fallback["searches"],
+                        read_failures=fallback.get("read_failures", []),
+                        mcp_pages=len(mcp_pages),
+                    )
+                )(
                     collect(
                         [
                             searches.get("Programs", goal + " affiliate program"),
@@ -583,8 +584,13 @@ def campaign(
                         ],
                         key,
                         seed,
-                    ),
-                ),
+                    )
+                ) if not mcp_pages else dict(
+                    pages=mcp_pages,
+                    searches=[],
+                    read_failures=[],
+                    mcp_pages=len(mcp_pages),
+                ))(mcp_program_pages(goal, gateway, ask, project / "mcp-programs.json")),
             ),
             "Market": (
                 [],
