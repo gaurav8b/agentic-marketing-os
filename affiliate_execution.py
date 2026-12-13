@@ -358,6 +358,7 @@ def campaign(
     angle="",
     target=0,
     brand=None,
+    weekly_reviews=None,
 ):
     project = Path(path).parent
     root = (
@@ -365,6 +366,7 @@ def campaign(
     )
     brief = strategy(channels, angle, recall(root, goal), target)
     brief.update(
+        weekly_reviews=weekly_reviews or {},
         brand=brand or {},
         operator_skill=operator_skill(),
         historical_passages_for_context_only=archive_context(root, goal),

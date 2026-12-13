@@ -165,7 +165,13 @@ with st.sidebar:
     st.title("Marketing OS")
     mode = st.radio(
         "Workspace",
-        ["Affiliate launch", "Campaign studio", "Connected tools", "Practice"],
+        [
+            "Affiliate launch",
+            "Digital product",
+            "Campaign studio",
+            "Connected tools",
+            "Practice",
+        ],
     )
     with st.expander("Service access"):
         local = st.checkbox("Use a local model")
@@ -248,7 +254,7 @@ goal = st.text_input(
 ).strip()
 options = {}
 records = None
-if mode in ("Affiliate launch", "Campaign studio"):
+if mode in ("Affiliate launch", "Campaign studio", "Digital product"):
     profiles = load(ROOT / "brands.json")
     with st.expander("Brand guidelines"):
         selected = st.selectbox(
@@ -338,7 +344,7 @@ elif mode == "Campaign studio":
     )
 elif mock:
     st.warning("Practice only. All drafts are simulated.")
-elif not servers:
+elif mode == "Connected tools" and not servers:
     st.info(
         "No services connected. Configure trusted read-only tools in the workspace settings file."
     )
@@ -399,6 +405,39 @@ folder = ROOT / identity(mode, goal, options, records)
 folder.mkdir(mode=0o700, exist_ok=True)
 path = folder / "state.json"
 state = load(path)
+from playbooks import GUIDES
+
+with st.expander("Research methods"):
+    for label, (title, link, method) in GUIDES.items():
+        st.markdown(f"**{label}** · [{title}]({link})")
+        st.write(method)
+if mode == "Digital product":
+    from digital import studio
+
+    st.caption(
+        "Research a buyer problem and comparable price, then draft an original workbook and a private sales page. No checkout or publishing."
+    )
+    if st.button(
+        "Resume product" if state else "Research and create", disabled=not ask
+    ):
+        save(folder / "brief.json", dict(mode=mode, goal=goal, options=options))
+        try:
+            state = studio(path, goal, ask, options.get("brand"), brave)
+        except Timeout:
+            st.info("This project is already running.")
+    for reason in state.get("errors", {}).values():
+        st.warning(reason)
+    output = state.get("results", {})
+    if "Opportunity" in output:
+        st.json(output["Opportunity"]["report"])
+    if "Product" in output:
+        components.html(output["Product"]["index.html"], height=540, scrolling=True)
+        st.download_button(
+            "Download private product bundle",
+            archive(output["Product"]),
+            "workbook.zip",
+        )
+    st.stop()
 if st.button(
     "Resume" if state else "Start", type="primary", disabled=not affiliate and not ask
 ):
@@ -668,6 +707,35 @@ if affiliate:
                 "recommendation.json",
             )
     if "Website" in results:
+        with st.expander("Weekly offer, page and traffic review"):
+            flag = folder / "weekly-enabled"
+            st.caption(
+                "Requires the monitoring worker and its free OpenRouter connection. Sends campaign evidence and performance summaries to the model. Can prepare private revisions only."
+            )
+            if flag.exists():
+                if st.button("Disable future reviews"):
+                    flag.unlink(missing_ok=True)
+                    st.rerun()
+            elif st.button("Authorize weekly reviews and private drafts"):
+                flag.touch()
+                st.rerun()
+            last = load(folder / "weekly.json")
+            if last:
+                st.write(last["date"], last["reason"])
+                for topic, decision in last.get("reviews", {}).items():
+                    st.write(topic, decision)
+                if last.get("draft"):
+                    revised = load(
+                        folder / ("review-week-" + last["date"]) / "state.json"
+                    )["results"]
+                    st.write(revised["Recommendation"]["report"]["reason"])
+                    st.download_button(
+                        "Download weekly draft",
+                        archive(revised["Website"]["files"]),
+                        "weekly.zip",
+                    )
+            else:
+                st.caption("No completed review recorded yet.")
         history = recall(ROOT, goal) + network_history(ROOT, goal)
         if history:
             with st.expander("Optimize from weekly results"):

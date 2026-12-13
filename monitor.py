@@ -133,4 +133,13 @@ if __name__ == "__main__":
                         error="Sales sync failed. Verify feed access and report format. Previous data retained.",
                     ),
                 )
+        from weekly import review
+
+        for flag in ROOT.glob("*/weekly-enabled"):
+            try:
+                review(flag.parent)
+            except Timeout:
+                pass
+            except Exception:
+                print(flag.parent.name, "Weekly review paused.", flush=True)
         time.sleep(3600)
