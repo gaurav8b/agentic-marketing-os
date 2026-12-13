@@ -11,8 +11,8 @@ from gateway import make_gateway
 st.set_page_config(page_title="Marketing Workbench", layout="wide")
 st.title("Marketing Workbench")
 mock = st.sidebar.radio("Workspace", ["Practice", "Campaign"]) == "Practice"
-base = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
-provider = os.getenv("OPENROUTER_MODEL", "openrouter/free")
+base = "https://openrouter.ai/api/v1"
+provider = "openrouter/free"
 key = os.getenv("OPENROUTER_API_KEY", "")
 with st.sidebar.expander("Service access"):
     key = st.text_input("Access credential", type="password", value=key)
@@ -33,6 +33,20 @@ labels = {"research":"Market research","strategy":"Campaign strategy","seo":"Sea
 folder = Path.home()/".marketing-workbench"
 fingerprint = hashlib.sha256(json.dumps([objective,brief,allow,mock,base,provider]).encode()).hexdigest()
 checkpoint = folder/(fingerprint+".json")
+statefile = checkpoint.with_suffix(".state.json")
+state = {}
+if statefile.exists():
+    try:
+        state = json.loads(statefile.read_text())
+    except (OSError, ValueError):
+        st.warning("Saved progress could not be opened.")
+def persist(state):
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temp = statefile.with_suffix(".tmp")
+    fd = os.open(temp, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600)
+    with os.fdopen(fd,"w") as f:
+        json.dump(state,f)
+    temp.replace(statefile)
 outputs = []
 if checkpoint.exists():
     try:
@@ -49,13 +63,14 @@ def save(items):
 if outputs:
     st.info("Previously saved campaign work is available below.")
 slot = st.empty()
-if slot.button("Prepare campaign", disabled=not ready):
+st.caption("Preparation spending limit: $0.00. Only the free service is enabled; no advertising purchases are made.")
+if slot.button("Resume campaign" if state.get("results") else "Prepare campaign", disabled=not ready):
     slot.empty()
     slot.button("Campaign underway", disabled=True, key="running")
     progress = st.empty()
     fresh = []
     try:
-        for role, result in run(objective+"\nProduct brief: "+brief+("\nIllustrative draft permitted; label assumptions." if allow else ""), make_gateway(base,provider,key,mock),mock):
+        for role, result in run(objective+"\nProduct brief: "+brief+("\nIllustrative draft permitted; label assumptions." if allow else ""), make_gateway(base,provider,key,mock),mock,checkpoint=state,persist=persist):
             if role == "Progress":
                 progress.info("Preparing the next campaign deliverables.")
             elif role in labels:
