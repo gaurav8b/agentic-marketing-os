@@ -90,6 +90,8 @@ def run(objective, ask, mock=False, checkpoint=None, persist=None):
             prompt += "\nIllustrative economics, not actual performance: " + json.dumps(campaign_math(1000,0.02,25,100))
         result = ask(task["agent"], skill, prompt)
         if not result.strip():
+            result = ask(task["agent"], skill, prompt + "\nReturn the requested marketing deliverable directly.")
+        if not result.strip():
             raise ValueError("Empty draft")
         return result, evidence
     pending = {t["id"]:t for t in plan if t["id"] not in results}
@@ -119,7 +121,8 @@ def run(objective, ask, mock=False, checkpoint=None, persist=None):
     if not results:
         yield "Run status", json.dumps({"status":"incomplete","human_review_required":True})
         return
-    context = json.dumps({"objective":objective,"results":results,"assessments":assessments})
+    yield "Progress", "Reviewing campaign claims and assembling deliverables."
+    context = json.dumps({"objective":objective,"results":results,"research_availability":{k:v.get("status") for k,v in evidence_by_task.items()},"assessments":assessments})
     try:
         draft = ask("Supervisor", "Consolidate drafts, identify missing evidence and next actions. Review claims and affiliate disclosures. Distinguish assumptions from facts. Use marketing language only. Do not claim publication or real-world results.", context)
     except Exception:
