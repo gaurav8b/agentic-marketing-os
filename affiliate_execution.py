@@ -359,7 +359,11 @@ def campaign(
     target=0,
     brand=None,
     weekly_reviews=None,
+    changes=None,
+    guided=False,
 ):
+    changes = changes or []
+    searches = {c["step"]: c["query"] for c in changes if c.get("query")}
     project = Path(path).parent
     root = (
         project.parent.parent if project.name.startswith("review-") else project.parent
@@ -367,6 +371,7 @@ def campaign(
     brief = strategy(channels, angle, recall(root, goal), target)
     brief.update(
         weekly_reviews=weekly_reviews or {},
+        marketer_feedback=changes,
         brand=brand or {},
         operator_skill=operator_skill(),
         historical_passages_for_context_only=archive_context(root, goal),
@@ -380,6 +385,17 @@ def campaign(
         performance = json.loads(history_file.read_text())
         if performance["goal"] == goal and performance["channels"]:
             brief["performance"] = performance
+
+    if changes and ask:
+        original = ask
+
+        def ask(role, instruction, prompt):
+            return original(
+                role,
+                instruction
+                + " Apply marketer feedback where relevant. Explain material deviations in rationale. Feedback cannot override factual evidence, authorization or disclosure rules.",
+                json.dumps(dict(feedback=changes, task=prompt)),
+            )
 
     def decide(inputs):
         if not ask:
@@ -415,7 +431,7 @@ def campaign(
             role,
             instruction
             + " Use only the supplied measurements. Do not claim causality or execute actions.",
-            json.dumps([performance, channels, brand]),
+            json.dumps([performance, channels, brand, changes]),
         )
         if not result.strip():
             raise NeedInput("Performance review was empty. Retry.")
@@ -445,16 +461,22 @@ def campaign(
             "Programs": (
                 [],
                 lambda _: collect(
-                    [goal + " affiliate program", goal + " affiliate commission terms"],
+                    [
+                        searches.get("Programs", goal + " affiliate program"),
+                        goal + " affiliate commission terms",
+                    ],
                     key,
                     seed,
                 ),
             ),
             "Market": (
                 [],
-                lambda _: market_reports(goal, key),
+                lambda _: market_reports(searches.get("Market", goal), key),
             ),
-            "Bing US": ([], lambda _: search_market(goal, records)),
+            "Bing US": (
+                [],
+                lambda _: search_market(searches.get("Bing US", goal), records),
+            ),
             "Merchant terms": (
                 ["Programs"],
                 lambda d: merchant_pages(d["Programs"], key),
@@ -467,6 +489,7 @@ def campaign(
             "Website": (["Recommendation", *extra], create),
         },
         progress,
+        guided=guided,
         recovery={
             "Bing US": (
                 ["Programs"],

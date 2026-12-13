@@ -12,7 +12,7 @@ class NeedInput(Exception):
     pass
 
 
-def execute(path, goal, jobs, progress=lambda _: None, *, recovery=None):
+def execute(path, goal, jobs, progress=lambda _: None, *, recovery=None, guided=False):
     """Each job is (dependencies, function). A function sees only its finished prerequisites."""
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -41,11 +41,14 @@ def execute(path, goal, jobs, progress=lambda _: None, *, recovery=None):
         alternatives = dict(recovery or {})
         pending = set(jobs) - results.keys()
         running = {}
+        initial = set(results)
         errors = state["errors"] = {}
         with ThreadPoolExecutor(4) as pool:
             while pending or running:
                 for name in list(pending):
                     deps, fn = jobs[name]
+                    if guided and any(k not in initial for k in deps):
+                        continue
                     if all(k in results for k in deps):
                         event(name, "Started")
                         save(path, state)
@@ -98,6 +101,10 @@ def execute(path, goal, jobs, progress=lambda _: None, *, recovery=None):
                     if name in errors and name not in pending:
                         event(name, "Paused")
                     save(path, state)
-        state["status"] = "paused" if pending or errors else "ready"
+        state["status"] = (
+            "review"
+            if guided and pending and not errors
+            else ("paused" if pending or errors else "ready")
+        )
         save(path, state)
         return state

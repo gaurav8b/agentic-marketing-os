@@ -70,6 +70,88 @@ def observe(folder, version):
         st.json(data)
 
 
+def distribute(folder, release, asset):
+    from distribution import proposal, fingerprint, send
+
+    if asset.get("strategy", {}).get("traffic") == "Paid only":
+        return
+    with st.expander("Publish an organic post"):
+        channel = st.selectbox("Channel", ["LinkedIn", "Pinterest"])
+        label = folder.name + channel
+        if st.button("Draft for " + channel, disabled=not ask):
+            try:
+                draft = ask(
+                    "Channel editor",
+                    "Write only a single organic "
+                    + channel
+                    + " post under 380 characters. Use verified product facts, no URLs, no health claims or promises. Disclosure and link added separately.",
+                    json.dumps(
+                        [
+                            asset["source"],
+                            asset["traffic"],
+                            asset.get("strategy", {}).get("brand", {}),
+                        ]
+                    ),
+                )
+                st.session_state[label] = draft.strip()
+            except Exception:
+                st.warning("Draft unavailable. Check your writing connection.")
+        copy = st.text_area("Review post", key=label)
+        account = st.text_input(
+            "LinkedIn author URN" if channel == "LinkedIn" else "Pinterest board ID",
+            key=label + "account",
+        )
+        title = image = api = ""
+        if channel == "LinkedIn":
+            api = st.text_input("LinkedIn API version (YYYYMM)")
+        else:
+            title = st.text_input("Pin title")
+            image = st.text_input("Public HTTPS URL of your licensed image")
+        if not account or not copy:
+            return
+        try:
+            from feedback import enforce
+
+            enforce(asset.get("strategy", {}).get("brand", {}), copy + " " + title)
+            payload = proposal(channel, release["site"], account, copy, image, title)
+        except (ValueError, NeedInput) as exc:
+            st.warning(str(exc))
+            return
+        version = fingerprint(channel, release["version"], payload)
+        st.write("Public destination", account)
+        st.text(
+            payload.get("commentary")
+            or title
+            + "\n"
+            + payload["description"]
+            + "\n"
+            + payload["link"]
+            + "\n"
+            + image
+        )
+        existing = load(folder / ("post-" + version + ".json"))
+        if existing:
+            st.write(existing["status"], existing.get("receipt", ""))
+            return
+        token = st.text_input(
+            channel + " publishing access token", type="password", key=label + "token"
+        )
+        approved = st.checkbox(
+            "I verified rights, terms and copy. Approve this exact public organic post with no spend.",
+            key="post" + version,
+        )
+        if st.button("Publish on " + channel, disabled=not (approved and token)):
+            try:
+                send(folder, channel, account, copy, image, title, token, version, api)
+                st.rerun()
+            except NeedInput as exc:
+                st.warning(str(exc))
+            except Exception:
+                st.warning(
+                    "Could not verify the post. Check your account before retrying."
+                )
+
+
 def show_site(asset, folder, program):
     st.subheader("Review your website")
     components.html(asset["html"], height=580, scrolling=True)
@@ -100,6 +182,7 @@ def show_site(asset, folder, program):
                     st.rerun()
         if release["status"] == "verified":
             observe(folder, release["version"])
+            distribute(folder, release, asset)
     st.subheader("Connect your referral link")
     st.caption(
         "The preview uses the product website. Enter your own referral link to prepare a release."
@@ -235,10 +318,19 @@ with st.sidebar:
                 label += " · " + item["options"]["angle"][:30]
             if item["options"].get("target"):
                 label += " · $" + str(item["options"]["target"])
+            if item["options"].get("changes"):
+                label += (
+                    " · revision "
+                    + str(len(item["options"]["changes"]))
+                    + " · "
+                    + item["options"]["changes"][-1]["note"][:24]
+                )
             if st.button(label, key=identity(item)):
                 st.session_state["goal" + mode] = item["goal"]
                 if mode == "Affiliate launch":
                     st.session_state.update(channels=MODES[0], angle="", target=0)
+                    st.session_state["revision_goal"] = item["goal"]
+                    st.session_state["changes"] = item["options"].get("changes", [])
                 st.session_state["brand_choice"] = (
                     item["options"].get("brand", {}).get("name", "None")
                 )
@@ -401,6 +493,19 @@ if not mock:
                         st.success(
                             "Saved. Use Connected tools or Campaign studio. Re-enter private credentials under Service access."
                         )
+guided = False
+if affiliate:
+    guided = st.checkbox("Pause after each group of independent steps for my review")
+    if st.session_state.get("revision_goal") == goal and st.session_state.get(
+        "changes"
+    ):
+        options["changes"] = st.session_state["changes"]
+        st.caption(
+            "Revision "
+            + str(len(options["changes"]))
+            + " · "
+            + options["changes"][-1]["note"]
+        )
 folder = ROOT / identity(mode, goal, options, records)
 folder.mkdir(mode=0o700, exist_ok=True)
 path = folder / "state.json"
@@ -452,6 +557,7 @@ if st.button(
                 brave,
                 records,
                 progress=lambda name: progress.info("Working on " + name.lower()),
+                guided=guided,
                 **options,
             )
         else:
@@ -542,6 +648,77 @@ if st.button(
         )
 results = state.get("results", {})
 if affiliate:
+    if state.get("status") == "review":
+        st.info(
+            "Review the completed steps below. Resume to continue or create a revision."
+        )
+    if results or state.get("errors"):
+        from revisions import fork, summary, STEPS
+
+        with st.expander("Review decisions and give feedback"):
+            for change in options.get("changes", []):
+                st.write(change["step"], change["note"])
+            step = st.selectbox(
+                "Step to review",
+                [k for k in STEPS if k in results or k in state.get("errors", {})],
+                key="step" + folder.name,
+            )
+            if step in results:
+                st.write(summary(step, results[step]))
+            else:
+                st.write(state["errors"][step])
+            note = st.text_area(
+                "What should change?", key=folder.name + step, max_chars=1200
+            )
+            query = ""
+            if step in ("Programs", "Market", "Bing US") and not records:
+                query = st.text_input(
+                    "Optional replacement public search topic",
+                    key="query" + folder.name + step,
+                )
+            st.caption(
+                "The original stays available. Only the selected step and dependent work are reset. Notes go to the writing service. Only explicit search terms go to public search."
+            )
+            if st.button("Save as a new revision", disabled=not note.strip()):
+                revision = fork(state, step, note, query.strip())
+                revised_options = dict(options, changes=revision["changes"])
+                target_folder = ROOT / identity(mode, goal, revised_options, records)
+                target_folder.mkdir(exist_ok=True, mode=0o700)
+                with FileLock(str(target_folder / "state.json") + ".lock", timeout=0):
+                    if not (target_folder / "state.json").exists():
+                        save(target_folder / "state.json", revision)
+                        save(
+                            target_folder / "brief.json",
+                            dict(mode=mode, goal=goal, options=revised_options),
+                        )
+                st.session_state.update(revision_goal=goal, changes=revision["changes"])
+                st.rerun()
+            if options.get("changes"):
+                previous = dict(options)
+                previous["changes"] = previous["changes"][:-1]
+                if not previous["changes"]:
+                    previous.pop("changes")
+                prior = load(
+                    ROOT / identity(mode, goal, previous, records) / "state.json"
+                ).get("results", {})
+                if "Recommendation" in prior and "Recommendation" in results:
+                    st.write(
+                        "Previous recommendation",
+                        summary("Recommendation", prior["Recommendation"]),
+                    )
+                    st.write(
+                        "Revised recommendation",
+                        summary("Recommendation", results["Recommendation"]),
+                    )
+                if "Website" in prior and "Website" in results:
+                    st.download_button(
+                        "Download previous page",
+                        archive(prior["Website"]["files"]),
+                        "previous.zip",
+                    )
+                if st.button("Return to previous version"):
+                    st.session_state["changes"] = previous.get("changes", [])
+                    st.rerun()
     if state.get("events"):
         with st.expander("Project activity"):
             st.dataframe(state["events"][-25:])
