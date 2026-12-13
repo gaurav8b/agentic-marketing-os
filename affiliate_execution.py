@@ -7,6 +7,8 @@ from evaluation import evaluate, decode
 from execution_tools import read_page
 from landing_workflow import build, public_link
 from research import lookup, bing, now
+from learning import MODES, recall, strategy
+from pathlib import Path
 from workspace import NeedInput, execute
 
 
@@ -250,6 +252,7 @@ def select(goal, inputs, ask):
         for k, v in inputs.items()
     }
     skill = """Return JSON only. Compare real relevant programs for this product or category. Use official merchant pages only for offers.
+    Consider campaign preferences, previous measured outcomes and stated revenue goals. Never infer revenue from a commission percentage alone. Explain feasibility gaps in limitations.
     Schema: offers is a ranked array of {name,commission,terms}, winner is a zero-based integer, reason explains why it wins vs alternatives and US constraints, limitations lists uncertainties as a string.
     commission and terms each contain {url,quote} from the same Programs page. Quote exact payout including conditions, and separate eligibility or tracking terms.
     demand, growth, competition are each {url,quote,analysis} supported by Market pages. Use exact contiguous quotations. No invented statistics.
@@ -285,6 +288,9 @@ def prepare(objective, product, affiliate, ask, site_url="", report=None):
     if len(source["text"]) < 100:
         raise NeedInput("Product information unavailable. Supply the product website.")
 
+    preferences = (report or {}).get("strategy", {})
+    channel = preferences.get("traffic", MODES[0])
+
     def page():
         return build(product, affiliate or product, source["text"], ask, context=report)
 
@@ -299,11 +305,12 @@ def prepare(objective, product, affiliate, ask, site_url="", report=None):
         traffic = pool.submit(
             ask,
             "Traffic",
-            "Rank alternative organic channels for the US by audience fit and effort. Give test copy, creative briefs, tracking and success criteria. Label hypotheses. Never claim results.",
+            f"US acquisition mode: {channel}. Only propose channels within this mode. Planning only. When organic is allowed, prioritize Bing SEO, compare Pinterest, Instagram and other relevant channels. Rank by audience fit and effort. Provide post copy, destination and success criteria. Explain how the marketer insight and prior measured outcomes affect decisions. Design one landing page test measuring outbound clicks and separate confirmed merchant purchases. For a revenue goal derive requirements only from documented inputs or state missing inputs. Never invent traffic or performance.",
             json.dumps([objective, source, report]),
         )
         asset = future.result()
         asset.update(
+            strategy=preferences,
             collateral=collateral.result(),
             traffic=traffic.result(),
             source=source,
@@ -332,7 +339,16 @@ def campaign(
     seed="",
     product="",
     progress=lambda _: None,
+    channels=MODES[0],
+    angle="",
+    target=0,
 ):
+    project = Path(path).parent
+    root = (
+        project.parent.parent if project.name.startswith("review-") else project.parent
+    )
+    brief = strategy(channels, angle, recall(root, goal), target)
+
     def decide(inputs):
         if not ask:
             raise NeedInput(
@@ -352,13 +368,18 @@ def campaign(
             }
         elif merchant:
             inputs["Programs"] = {"pages": merchant + inputs["Programs"]["pages"]}
+        inputs["Campaign preferences"] = brief
         return select(goal, inputs, ask)
 
     def create(inputs):
         choice = inputs["Recommendation"]
         host = urlsplit(choice["selected"]["commission"]["url"]).hostname
         return prepare(
-            goal, product or "https://" + host + "/", "", ask, report=choice["report"]
+            goal,
+            product or "https://" + host + "/",
+            "",
+            ask,
+            report=dict(choice["report"], strategy=brief),
         )
 
     return execute(

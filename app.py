@@ -11,6 +11,7 @@ from autonomous import run as act, save
 from engine import run
 from gateway import make_gateway
 from mcp_gateway import ResearchGateway
+from learning import MODES, recall
 from monitor import ROOT, tick
 from publishing import package, host, digest, publish
 from research import lookup
@@ -72,7 +73,7 @@ def show_site(asset, folder):
     for label, k in [
         ("Search visibility", "seo"),
         ("Email and social drafts", "collateral"),
-        ("Organic channel priorities", "traffic"),
+        ("Traffic priorities and conversion tests", "traffic"),
         ("Claims review", "review"),
     ]:
         with st.expander(label):
@@ -212,8 +213,17 @@ with st.sidebar:
             )
         ]
         for item in [i for i in recent if i["mode"] == mode][:10]:
-            if st.button(item["goal"], key=identity(item)):
+            label = item["goal"]
+            if item["options"].get("channels"):
+                label += " · " + item["options"]["channels"]
+            if item["options"].get("angle"):
+                label += " · " + item["options"]["angle"][:30]
+            if item["options"].get("target"):
+                label += " · $" + str(item["options"]["target"])
+            if st.button(label, key=identity(item)):
                 st.session_state["goal" + mode] = item["goal"]
+                if mode == "Affiliate launch":
+                    st.session_state.update(channels=MODES[0], angle="", target=0)
                 for k, v in item["options"].items():
                     st.session_state[k] = v
 
@@ -227,6 +237,27 @@ goal = st.text_input(
 options = {}
 records = None
 if affiliate:
+    channels = st.selectbox("Traffic sources", MODES, key="channels")
+    if channels != MODES[0]:
+        options["channels"] = channels
+        st.info(
+            "Paid channels are for planning only. No ads will run or incur charges."
+        )
+    with st.expander("Audience insight and revenue goal"):
+        angle = st.text_area("Your angle or idea to test", key="angle", max_chars=1200)
+        target = st.number_input(
+            "Monthly affiliate commission goal in USD (zero skips)",
+            min_value=0,
+            key="target",
+        )
+        if angle.strip():
+            options["angle"] = angle
+        if target:
+            options["target"] = target
+    if goal and recall(ROOT, goal):
+        st.caption(
+            "Previous weekly performance is available for this objective. New drafts will use it."
+        )
     with st.expander("Optional sources and recovery"):
         options["seed"] = st.text_input("Official program URL", key="seed")
         options["product"] = st.text_input("Product website", key="product")
@@ -437,6 +468,47 @@ if affiliate:
                 "recommendation.json",
             )
     if "Website" in results:
+        history = recall(ROOT, goal)
+        if history:
+            with st.expander("Optimize from weekly results"):
+                st.write(history[0]["weekly"]["suggested_test"])
+                st.caption(
+                    "Creates a separate draft using your saved research. Your current website stays unchanged."
+                )
+                if st.button("Prepare a new version", disabled=not ask):
+                    variant = folder / ("review-" + identity(history)[:16])
+                    variant.mkdir(exist_ok=True)
+                    version_path = variant / "state.json"
+                    if not version_path.exists():
+                        save(
+                            version_path,
+                            dict(
+                                goal=goal,
+                                results={
+                                    k: v
+                                    for k, v in results.items()
+                                    if k not in ("Recommendation", "Website")
+                                },
+                            ),
+                        )
+                    with st.spinner(
+                        "Reviewing measured performance and drafting improvements"
+                    ):
+                        campaign(version_path, goal, ask, brave, records, **options)
+                revised = load(
+                    folder / ("review-" + identity(history)[:16]) / "state.json"
+                )
+                for message in revised.get("errors", {}).values():
+                    st.warning(message)
+                replacement = revised.get("results", {}).get("Website")
+                if replacement:
+                    components.html(replacement["html"], height=500, scrolling=True)
+                    st.write(replacement["traffic"])
+                    st.download_button(
+                        "Download revised preview",
+                        archive(replacement["files"]),
+                        "revision.zip",
+                    )
         show_site(results["Website"], folder)
     if state and st.button(
         "Refresh research and rebuild", disabled=(folder / "release.json").exists()
