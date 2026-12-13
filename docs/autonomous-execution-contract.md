@@ -8,4 +8,4 @@ Resume from any supplied or completed asset. Persist project state and evidence,
 ## Release gates
 Test discovery with and without filters, supplied product URL, supplied affiliate link, existing page, missing credentials, denied approval, exhausted budget, failed deployment, resume and conflicting evidence. Verify actual tool receipts before marking actions complete. Use business language in the workspace; keep technical diagnostics separate.
 ## Current limitations
-Existing general campaign engine and standalone HTML builder are available; integrated discovery, verified evidence, deployment, search submission, approval persistence and live tests are not yet implemented. No paid execution enabled.
+See README for implemented workflows and access requirements. Live acceptance depends on external services. Release gates above are targets, not a record of passed tests.
