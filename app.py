@@ -738,11 +738,15 @@ if affiliate:
                     st.write(page["url"])
                     st.caption("Read " + page.get("observed", "date unavailable")[:10])
                 for sample in group.get("samples", []):
-                    st.link_button("Search for " + sample["query"], sample["source"])
+                    provider = sample.get("provider", "Bing US")
+                    if sample.get("source"):
+                        label = "Open Bing query" if provider == "Bing US" else "Open first result"
+                        st.link_button(label, sample["source"])
                     st.caption(
-                        "Observed "
+                        provider
+                        + " · observed "
                         + sample["observed"][:10]
-                        + " · positions in the sampled organic listings"
+                        + " · provider-specific result positions; not search volume"
                     )
                     for hit in sample["sources"]:
                         st.write(f"Position {hit['position']} · {hit['title']}")
