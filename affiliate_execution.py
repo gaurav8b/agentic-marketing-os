@@ -13,6 +13,7 @@ from intelligence import (
     archive_context,
     network_history,
 )
+from feedback import enforce, route
 from learning import MODES, recall, strategy
 from pathlib import Path
 from workspace import NeedInput, execute
@@ -310,7 +311,7 @@ def prepare(objective, product, affiliate, ask, site_url="", report=None):
             ask,
             "Collateral",
             "Write email and social drafts using only supplied product facts. Include affiliate disclosure.",
-            json.dumps(source),
+            json.dumps([source, preferences.get("brand", {})]),
         )
         traffic = pool.submit(
             ask,
@@ -328,6 +329,10 @@ def prepare(objective, product, affiliate, ask, site_url="", report=None):
         )
     if not asset["traffic"].strip() or not asset["collateral"].strip():
         raise NeedInput("Channel materials incomplete. Retry.")
+    enforce(
+        preferences.get("brand", {}),
+        asset["html"] + " " + asset["collateral"] + " " + asset["traffic"],
+    )
     asset["files"] = {
         "index.html": asset["html"],
         "robots.txt": "User-agent: *\nAllow: /\n",
@@ -352,6 +357,7 @@ def campaign(
     channels=MODES[0],
     angle="",
     target=0,
+    brand=None,
 ):
     project = Path(path).parent
     root = (
@@ -359,10 +365,19 @@ def campaign(
     )
     brief = strategy(channels, angle, recall(root, goal), target)
     brief.update(
+        brand=brand or {},
         operator_skill=operator_skill(),
         historical_passages_for_context_only=archive_context(root, goal),
         publisher_reports=network_history(root, goal),
     )
+
+    history_file = project / "network.json"
+    if project.name.startswith("review-"):
+        history_file = project.parent / "network.json"
+    if history_file.exists():
+        performance = json.loads(history_file.read_text())
+        if performance["goal"] == goal and performance["channels"]:
+            brief["performance"] = performance
 
     def decide(inputs):
         if not ask:
@@ -386,7 +401,31 @@ def campaign(
         inputs["Campaign preferences"] = brief
         return select(goal, inputs, ask)
 
+    def followup(inputs):
+        performance = brief["performance"]
+        selected = inputs["Recommendation"]["selected"]
+        if selected["commission"]["url"] != performance["program"]:
+            return "Previous results concern a different program. Establish a new baseline."
+        role, instruction = route(performance)
+        if not ask:
+            raise NeedInput("Connect the writing service to review sales.")
+        result = ask(
+            role,
+            instruction
+            + " Use only the supplied measurements. Do not claim causality or execute actions.",
+            json.dumps([performance, channels, brand]),
+        )
+        if not result.strip():
+            raise NeedInput("Performance review was empty. Retry.")
+        return result
+
+    extra = {}
+    if "performance" in brief:
+        extra["Performance review"] = (["Recommendation"], followup)
+
     def create(inputs):
+        if extra:
+            brief["next_experiment"] = inputs["Performance review"]
         choice = inputs["Recommendation"]
         host = urlsplit(choice["selected"]["commission"]["url"]).hostname
         return prepare(
@@ -422,7 +461,8 @@ def campaign(
                 ["Programs", "Market", "Bing US", "Merchant terms"],
                 decide,
             ),
-            "Website": (["Recommendation"], create),
+            **extra,
+            "Website": (["Recommendation", *extra], create),
         },
         progress,
         recovery={

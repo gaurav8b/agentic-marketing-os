@@ -118,4 +118,19 @@ if __name__ == "__main__":
                     "Check analytics access or availability.",
                     flush=True,
                 )
+        from feedback import sync
+
+        for flag in ROOT.glob("*/feed.json"):
+            try:
+                sync(flag.parent)
+            except Timeout:
+                pass
+            except Exception:
+                save(
+                    flag.parent / "feed-status.json",
+                    dict(
+                        checked=now(),
+                        error="Sales sync failed. Verify feed access and report format. Previous data retained.",
+                    ),
+                )
         time.sleep(3600)

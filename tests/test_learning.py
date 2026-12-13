@@ -37,7 +37,7 @@ class LearningTests(unittest.TestCase):
             app = AppTest.from_file(
                 str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=15
             ).run()
-            self.assertEqual(app.selectbox[0].value, "Organic only")
-            app.selectbox[0].select("Paid only").run()
+            self.assertEqual(app.selectbox(key="channels").value, "Organic only")
+            app.selectbox(key="channels").select("Paid only").run()
             self.assertFalse(app.exception)
             self.assertTrue(any("planning only" in x.value for x in app.info))

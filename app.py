@@ -14,6 +14,7 @@ from mcp_gateway import ResearchGateway, MCPGateway
 from connections import needs, registry
 from intelligence import channel_report, network_history
 from learning import MODES, recall
+from feedback import sync, route
 from monitor import ROOT, tick
 from publishing import package, host, digest, publish
 from research import lookup
@@ -232,6 +233,9 @@ with st.sidebar:
                 st.session_state["goal" + mode] = item["goal"]
                 if mode == "Affiliate launch":
                     st.session_state.update(channels=MODES[0], angle="", target=0)
+                st.session_state["brand_choice"] = (
+                    item["options"].get("brand", {}).get("name", "None")
+                )
                 for k, v in item["options"].items():
                     st.session_state[k] = v
 
@@ -244,6 +248,38 @@ goal = st.text_input(
 ).strip()
 options = {}
 records = None
+if mode in ("Affiliate launch", "Campaign studio"):
+    profiles = load(ROOT / "brands.json")
+    with st.expander("Brand guidelines"):
+        selected = st.selectbox(
+            "Saved profile", ["None", *profiles], key="brand_choice"
+        )
+        if selected != "None":
+            options["brand"] = profiles[selected]
+            st.write(profiles[selected])
+        with st.form("brand_editor"):
+            name = st.text_input("New profile name")
+            voice = st.text_area("Voice, audience and messaging rules")
+            avoid = st.text_input("Prohibited phrases separated by commas")
+            if st.form_submit_button("Save reusable profile"):
+                with FileLock(str(ROOT / "brands.lock")):
+                    profiles = load(ROOT / "brands.json")
+                    if (
+                        name.strip()
+                        and name.strip() not in ("None", *profiles)
+                        and voice.strip()
+                    ):
+                        profiles[name.strip()] = dict(
+                            name=name.strip(),
+                            voice=voice,
+                            avoid=[x.strip() for x in avoid.split(",") if x.strip()],
+                        )
+                        save(ROOT / "brands.json", profiles)
+                        st.rerun()
+                    else:
+                        st.warning(
+                            "Choose a unique profile name and supply guidelines."
+                        )
 if affiliate:
     channels = st.selectbox("Traffic sources", MODES, key="channels")
     if channels != MODES[0]:
@@ -435,7 +471,15 @@ if st.button(
                         )
 
                     for role, value in run(
-                        goal + "\n" + options.get("brief", ""),
+                        goal
+                        + "\n"
+                        + options.get("brief", "")
+                        + (
+                            "\nApply these brand guidelines: "
+                            + json.dumps(options["brand"])
+                            if "brand" in options
+                            else ""
+                        ),
                         ask,
                         mock,
                         load(path),
@@ -539,6 +583,47 @@ if affiliate:
                     )
                 except Exception:
                     st.warning("Check dates, column names, numbers and duplicate rows.")
+            feed = folder / "feed.json"
+            if feed.exists():
+                st.write("Authorized hourly export", load(feed)["host"])
+                st.write(
+                    load(folder / "feed-status.json") or "Awaiting first collection"
+                )
+                if st.button("Stop sales sync"):
+                    with FileLock(str(folder / "feed.lock")):
+                        feed.unlink(missing_ok=True)
+                    st.rerun()
+                if st.button("Sync sales now"):
+                    try:
+                        sync(folder)
+                    except Exception:
+                        st.warning(
+                            "Check report access and format. Previous data preserved."
+                        )
+                    else:
+                        st.rerun()
+            else:
+                names = [
+                    k[15:-4]
+                    for k in os.environ
+                    if k.startswith("MARKETING_FEED_") and k.endswith("_URL")
+                ]
+                if names:
+                    name = st.selectbox("Publisher export", names)
+                    host_name = urlsplit(
+                        os.environ["MARKETING_FEED_" + name + "_URL"]
+                    ).hostname
+                    st.write("Source", host_name)
+                    if st.button("Authorize hourly sales sync for this program"):
+                        save(
+                            feed,
+                            dict(name=name, host=host_name, goal=goal, program=program),
+                        )
+                        st.rerun()
+                else:
+                    st.caption(
+                        "For automatic collection, configure a publisher CSV feed and run the monitoring worker. See README."
+                    )
             network = load(folder / "network.json")
             if network:
                 st.caption(
@@ -549,6 +634,7 @@ if affiliate:
                     + network["end"]
                 )
                 st.dataframe(network["channels"])
+                st.info(route(network)[1])
 
         report = choice["report"]
         st.write(report["reason"])
@@ -608,7 +694,7 @@ if affiliate:
                                 results={
                                     k: v
                                     for k, v in results.items()
-                                    if k not in ("Recommendation", "Website")
+                                    if k not in ("Performance review", "Website")
                                 },
                             ),
                         )
