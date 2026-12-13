@@ -41,13 +41,17 @@ if workflow == "Affiliate execution":
             logging.exception("Discovery failed")
             st.warning("Research could not be completed. Check market research access or supply a product website.")
     if "offers" in st.session_state:
+        selected = st.session_state["offers"].get("product_url")
+        if not product and selected:
+            product = selected
+            st.info("Selected offer: " + selected)
         st.markdown(st.session_state["offers"]["recommendation"])
         with st.expander("Research sources"):
             for source in st.session_state["offers"]["sources"]:
                 st.write(source["url"])
     if not affiliate:
-        st.info("A valid referral link is needed before preparing a revenue-generating page.")
-    if st.button("Prepare website and marketing materials",disabled=not bool(product and affiliate and key)):
+        st.info("You can preview the page now. A referral link is required before publication.")
+    if st.button("Prepare website and marketing materials",disabled=not bool(product and key)):
         st.session_state.pop("execution_asset",None)
         try:
             with st.spinner("Reading product information and preparing marketing materials"):
@@ -68,7 +72,7 @@ if workflow == "Affiliate execution":
                 z.writestr(name,content)
         st.download_button("Download website",buffer.getvalue(),"website.zip")
         approved=st.checkbox("I reviewed the claims and approve publication to this hosting project")
-        if st.button("Publish website",disabled=not (approved and project)):
+        if st.button("Publish website",disabled=not (approved and project and affiliate and not asset.get("preview_only"))):
             try:
                 receipt=deploy_cloudflare(asset["files"],project,approved)
                 url="https://"+project+".pages.dev/"
