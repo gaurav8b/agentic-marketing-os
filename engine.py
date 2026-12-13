@@ -47,7 +47,7 @@ def run(objective, ask, mock=False):
     else:
         skill = ("Return only a JSON array of 1–12 tasks with id, agent, task, depends_on. "
                  "Use unique string ids and arrays of string ids for dependencies. "
-                 "Every dependency must refer to an earlier task; first task has []. "
+                 "Every dependency must refer to an earlier task; first task has []. Declare only genuine dependencies; independent tasks should have empty or shared dependencies. "
                  "Example: " + json.dumps([{"id":"1","agent":"research","task":"Research audience","depends_on":[]},{"id":"2","agent":"strategy","task":"Define strategy","depends_on":["1"]}]) +
                  ". Choose relevant agents from: " + json.dumps(AGENTS) + ". Include compliance for campaign drafts.")
         prompt = objective
@@ -77,12 +77,13 @@ def run(objective, ask, mock=False):
             scenario = campaign_math(1000, 0.02, 25, 100)
             prompt += "\nIllustrative scenario: " + json.dumps(scenario)
         result = ask(task["agent"], skill, prompt)
+        yield "Draft "+task["id"], result
         if not mock:
             # Evaluate, revise, and evaluate again.
-            for attempt in range(3):
+            for attempt in range(2):
                 review = evaluate(ask, objective, task["task"], result, evidence)
                 yield "Evaluation "+task["id"]+"."+str(attempt), json.dumps(review)
-                if review["passed"] or attempt == 2:
+                if review["passed"] or not review["scores"] or evidence.get("status") == "unavailable" or attempt == 1:
                     break
                 result = ask(task["agent"], skill, prompt+"\nDraft: "+result+"\nDefects: "+json.dumps(review["defects"]))
             assessments[task["id"]] = review
@@ -95,7 +96,7 @@ def run(objective, ask, mock=False):
         for attempt in range(2):
             final_eval = evaluate(ask, objective, "Complete campaign deliverable", draft, evidence_by_task)
             yield "Campaign evaluation "+str(attempt), json.dumps(final_eval)
-            if final_eval["passed"] or attempt == 1:
+            if final_eval["passed"] or not final_eval["scores"] or attempt == 1:
                 break
             draft = ask("Supervisor", "Revise only the identified defects; disclose unresolved gaps.", context+"\nDraft: "+draft+"\nEvaluation: "+json.dumps(final_eval))
         status = "rubric_pass" if final_eval["passed"] and all(x["passed"] for x in assessments.values()) else "incomplete"
