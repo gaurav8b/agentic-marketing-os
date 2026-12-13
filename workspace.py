@@ -11,7 +11,7 @@ class NeedInput(Exception):
     pass
 
 
-def execute(path, goal, jobs, progress=lambda _: None):
+def execute(path, goal, jobs, progress=lambda _: None, *, recovery=None):
     """Each job is (dependencies, function). A function sees only its finished prerequisites."""
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -24,6 +24,8 @@ def execute(path, goal, jobs, progress=lambda _: None):
         if state["goal"] != goal:
             raise ValueError("Different project")
         results = state["results"]
+        jobs = dict(jobs)
+        alternatives = dict(recovery or {})
         pending = set(jobs) - results.keys()
         running = {}
         errors = state["errors"] = {}
@@ -41,14 +43,31 @@ def execute(path, goal, jobs, progress=lambda _: None):
                     name = running.pop(future)
                     try:
                         results[name] = future.result()
+                        errors.pop(name, None)
                     except NeedInput as e:
                         errors[name] = str(e)
+                        if name in alternatives:
+                            jobs[name] = alternatives.pop(name)
+                            pending.add(name)
                     except Exception as e:
-                        errors[name] = (
-                            "Check service access and retry."
-                            if getattr(e, "status_code", None) in (401, 403)
-                            else "Could not finish. Retry or change the source or service."
+                        messages = {
+                            401: "Reconnect the service under Service access and resume.",
+                            403: "This connection lacks permission. Check Service access.",
+                            429: "The service has reached its request limit. Wait or switch to another free model and resume.",
+                            400: "The service rejected this request. Try a model with a larger context window.",
+                            402: "This route requested payment. Choose a free service and resume.",
+                        }
+                        errors[name] = messages.get(
+                            getattr(e, "status_code", None),
+                            "Could not finish. Retry or change the source or service.",
                         )
+                        if (
+                            isinstance(e, TimeoutError)
+                            or type(e).__name__ == "APITimeoutError"
+                        ):
+                            errors[name] = (
+                                "The service timed out. Your research is saved. Resume or choose another free model."
+                            )
                     save(path, state)
         state["status"] = "paused" if pending or errors else "ready"
         save(path, state)

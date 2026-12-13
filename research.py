@@ -24,7 +24,9 @@ def bing(query, us=True):
     if us and not all(s in body for s in ('Region:"US"', 'Mkt:"en-US"')):
         raise ValueError("US search location unconfirmed")
     rows = []
-    for a in BeautifulSoup(body, "html.parser").select("li.b_algo h2 a[href]"):
+    for rank, a in enumerate(
+        BeautifulSoup(body, "html.parser").select("li.b_algo h2 a[href]"), 1
+    ):
         link = a["href"]
         if urlsplit(link).hostname == "www.bing.com":
             token = parse_qs(urlsplit(link).query).get("u", [""])[0]
@@ -36,9 +38,7 @@ def bing(query, us=True):
                 continue
         if link.startswith("https://"):
             rows.append(
-                dict(
-                    title=a.get_text(" ", strip=True), url=link, position=len(rows) + 1
-                )
+                dict(title=a.get_text(" ", strip=True), url=link, position=rank)
             )
     terms = set(re.findall(r"\w+", query.lower())) - {
         "best",

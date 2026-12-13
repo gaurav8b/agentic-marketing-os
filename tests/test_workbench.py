@@ -30,7 +30,7 @@ REPORT = dict(
     growth=CITE,
     competition=CITE,
 )
-PAGES = dict(pages=[dict(url=URL, text=RATE + TERMS)])
+PAGES = dict(pages=[dict(url=URL, text=RATE + TERMS + " Test market growth.")])
 
 
 def ask(role, *args):
@@ -57,6 +57,75 @@ class Tests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
         self.path = self.folder / "state.json"
+
+    def test_brand_fallback_requires_independent_mentions_and_topic(self):
+        from affiliate_execution import brand_search
+
+        pages = [
+            dict(
+                url="https://" + domain + "/list",
+                text="1. ABC products 2. XYZ products",
+            )
+            for domain in ("one.example", "two.example")
+        ]
+        with patch(
+            "affiliate_execution.bing",
+            return_value=dict(sources=[dict(title="Unrelated games")]),
+        ) as search:
+            with self.assertRaises(NeedInput):
+                brand_search("Books", dict(pages=pages[:1]))
+            search.assert_not_called()
+            with self.assertRaises(NeedInput):
+                brand_search("Books", dict(pages=pages))
+            search.return_value = dict(
+                sources=[dict(title="ABC Books"), dict(title="Games")]
+            )
+            result = brand_search("Books", dict(pages=pages))
+            self.assertIn("brand", result["scope"])
+            self.assertEqual(len(result["samples"][0]["sources"]), 1)
+
+    def test_directory_leads_to_merchant_page(self):
+        from affiliate_execution import merchant_pages
+
+        pages = [
+            dict(url="https://" + domain + "/list", text="1. Example Store reviews")
+            for domain in ("one.example", "two.example")
+        ]
+        merchant = "https://www.examplestore.example/affiliates"
+        with patch(
+            "affiliate_execution.lookup",
+            return_value={"sources": [{"url": URL}, {"url": merchant}]},
+        ), patch(
+            "affiliate_execution.read_page", return_value=dict(url=merchant, text="Commission " + RATE)
+        ) as read:
+            found = merchant_pages(dict(pages=pages), None)
+            self.assertEqual(found["pages"][0]["url"], merchant)
+            read.assert_called_once_with(merchant)
+
+    def test_market_retry(self):
+        from affiliate_execution import market_reports
+
+        with patch(
+            "affiliate_execution.collect",
+            side_effect=[dict(pages=[dict(text="unrelated market growth")]), PAGES],
+        ) as search:
+            self.assertEqual(market_reports("Test", None), PAGES)
+            self.assertEqual(search.call_count, 2)
+
+    def test_recovery_reuses_completed_work(self):
+        first = Mock(return_value=7)
+
+        def failed(_):
+            raise NeedInput("unavailable")
+
+        jobs = {"a": ([], first), "b": ([], failed), "c": (["b"], lambda d: d["b"] + 1)}
+        state = execute(
+            self.path, "goal", jobs, recovery={"b": (["a"], lambda d: d["a"])}
+        )
+        self.assertEqual(state["errors"], {})
+        self.assertEqual(state["results"]["c"], 8)
+        execute(self.path, "goal", jobs)
+        first.assert_called_once()
 
     def test_rubric_repair(self):
         model = Mock(side_effect=["{}", PASS])

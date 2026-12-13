@@ -287,7 +287,7 @@ if st.button(
                 brave,
                 records,
                 progress=lambda name: progress.info("Working on " + name.lower()),
-                **options
+                **options,
             )
         else:
             with FileLock(str(path) + ".lock", timeout=0):
@@ -371,12 +371,37 @@ results = state.get("results", {})
 if affiliate:
     for name, reason in state.get("errors", {}).items():
         st.warning(name + " • " + reason)
-    for name in ("Programs", "Market", "Bing US"):
-        if name in results:
+    for name in ("Programs", "Merchant terms", "Market", "Bing US"):
+        if name in results and (name != "Merchant terms" or results[name]["pages"]):
             with st.expander(name + " · research collected"):
-                for p in results[name].get("pages", []):
-                    st.write(p["url"])
-                st.json(results[name], expanded=False)
+                group = results[name]
+                if name == "Programs":
+                    st.caption(
+                        "Discovery sources may include directories. Commission terms still require merchant verification."
+                    )
+                if group.get("scope"):
+                    st.info(group["scope"])
+                for page in group.get("pages", []):
+                    st.write(page["url"])
+                    st.caption("Read " + page.get("observed", "date unavailable")[:10])
+                for sample in group.get("samples", []):
+                    st.link_button("Search for " + sample["query"], sample["source"])
+                    st.caption(
+                        "Observed "
+                        + sample["observed"][:10]
+                        + " · positions in the sampled organic listings"
+                    )
+                    for hit in sample["sources"]:
+                        st.write(f"Position {hit['position']} · {hit['title']}")
+                        st.write(hit["url"])
+                if group.get("imported"):
+                    st.dataframe(group["imported"])
+                st.download_button(
+                    "Download source details",
+                    json.dumps(group, indent=2),
+                    name + ".json",
+                    key="sources-" + name,
+                )
     if "Recommendation" in results:
         choice = results["Recommendation"]
         st.subheader(choice["selected"]["name"])
