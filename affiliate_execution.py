@@ -51,6 +51,36 @@ def collect(queries, key=None, seed=""):
             detail += " Unavailable providers: " + ", ".join(providers) + "."
         raise NeedInput("No research pages could be extracted. " + detail)
     return dict(searches=searches, pages=pages, read_failures=failures[:12])
+def mcp_program_pages(goal, gateway, ask, path):
+    """Use operator-approved MCP research tools as an additional discovery route."""
+    if gateway is None or not ask:
+        return []
+    import asyncio
+    from autonomous import run as run_tools
+
+    receipt = asyncio.run(run_tools(
+        "Find official affiliate programmes for " + goal
+        + ". Search for actual products and official merchant affiliate terms. "
+        + "Return source URLs and exact evidence. Do not apply, register, purchase or publish.",
+        ask, gateway, path, limit=8, graded=True
+    ))
+    if receipt.get("status") != "complete":
+        return []
+    urls = set(re.findall(r'https?://[^\s\]\)\\"<>]+', receipt.get("summary", "")))
+    for item in receipt.get("history", []):
+        urls.update(re.findall(r'https?://[^\s\]\)\\"<>]+', json.dumps(item)))
+    def read(url):
+        try:
+            page = read_page(url)
+            if len(page.get("text", "").strip()) >= 50:
+                return dict(page, observed=now(), discovery="MCP-assisted")
+        except Exception:
+            pass
+        return None
+    with ThreadPoolExecutor(4) as pool:
+        return list(filter(None, pool.map(read, list(urls)[:12])))
+
+
 def market_reports(goal, key):
     # Short queries often have better coverage than compound research prompts.
     for queries in (
@@ -439,6 +469,7 @@ def campaign(
     weekly_reviews=None,
     changes=None,
     guided=False,
+    gateway=None,
 ):
     changes = changes or []
     searches = {c["step"]: c["query"] for c in changes if c.get("query")}
@@ -538,13 +569,21 @@ def campaign(
         {
             "Programs": (
                 [],
-                lambda _: collect(
-                    [
-                        searches.get("Programs", goal + " affiliate program"),
-                        goal + " affiliate commission terms",
-                    ],
-                    key,
-                    seed,
+                lambda _: (lambda mcp_pages, fallback: dict(
+                    pages=list({p["url"]: p for p in mcp_pages + fallback["pages"]}.values()),
+                    searches=fallback["searches"],
+                    read_failures=fallback.get("read_failures", []),
+                    mcp_pages=len(mcp_pages),
+                ))(
+                    mcp_program_pages(goal, gateway, ask, project / "mcp-programs.json"),
+                    collect(
+                        [
+                            searches.get("Programs", goal + " affiliate program"),
+                            goal + " affiliate commission terms",
+                        ],
+                        key,
+                        seed,
+                    ),
                 ),
             ),
             "Market": (
