@@ -10,7 +10,7 @@ st.set_page_config(page_title="Agentic Marketing OS", layout="wide")
 st.title("Agentic Marketing OS")
 mock = st.sidebar.radio("Execution", ["Simulated", "Live"]) == "Simulated"
 base = st.sidebar.text_input("API base URL", "https://openrouter.ai/api/v1")
-model = st.sidebar.text_input("Model ID", "google/gemini-2.5-flash")
+model = st.sidebar.text_input("Model ID", "openrouter/free")
 key = st.sidebar.text_input("API key", type="password") or os.getenv("OPENROUTER_API_KEY", "")
 def safe_error(exc):
     message = str(exc)
