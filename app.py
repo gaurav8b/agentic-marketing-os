@@ -1,72 +1,83 @@
-"""Thin UI; planning and execution live in engine.py."""
+"""Campaign workspace. Provider configuration is separate from campaign work."""
 import os
+import json
 import logging
-import re
-import time
+import hashlib
+from pathlib import Path
 import streamlit as st
 from engine import run
 from gateway import make_gateway
 
-st.set_page_config(page_title="Agentic Marketing OS", layout="wide")
-st.title("Agentic Marketing OS")
-mock = st.sidebar.radio("Execution", ["Simulated", "Live"]) == "Simulated"
-base = st.sidebar.text_input("API base URL", "https://openrouter.ai/api/v1")
-model = st.sidebar.text_input("Model ID", "openrouter/free")
-key = st.sidebar.text_input("API key", type="password") or os.getenv("OPENROUTER_API_KEY", "")
-def safe_error(exc):
-    message = str(exc)
-    if key:
-        message = message.replace(key, "[REDACTED]")
-    return re.sub(r"sk-[A-Za-z0-9_-]+", "[REDACTED]", message)[:1000]
-
-if not mock:
-    if st.sidebar.button("Test connection"):
+st.set_page_config(page_title="Marketing Workbench", layout="wide")
+st.title("Marketing Workbench")
+mock = st.sidebar.radio("Workspace", ["Practice", "Campaign"]) == "Practice"
+base = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+provider = os.getenv("OPENROUTER_MODEL", "openrouter/free")
+key = os.getenv("OPENROUTER_API_KEY", "")
+with st.sidebar.expander("Service access"):
+    key = st.text_input("Access credential", type="password", value=key)
+    if not mock and st.button("Check access"):
         try:
-            reply = make_gateway(base, model, key)("Connection test", "Reply OK only", "OK")
-            if not reply.strip():
-                raise ValueError("Model returned an empty response")
-            st.sidebar.success("Connection successful")
-        except Exception as exc:
-            st.sidebar.error(f"{type(exc).__name__}: {safe_error(exc)}")
-
+            if not make_gateway(base, provider, key)("Connection", "Reply OK", "OK").strip():
+                raise ValueError()
+            st.success("Service available")
+        except Exception:
+            st.error("Service unavailable. Check your access credential.")
 objective = st.text_area("Marketing objective", "Plan an affiliate campaign for a productivity app for freelancers.")
 brief = st.text_area("Product details, website, affiliate terms and target market")
-allow_draft = st.checkbox("Proceed with a hypothetical draft if information or research access is missing")
+allow = st.checkbox("Prepare an illustrative campaign if research or product facts are missing")
 if not mock and not os.getenv("BRAVE_SEARCH_API_KEY"):
-    st.warning("Web research is unavailable. Configure a search key or choose a hypothetical draft.")
-ready = mock or allow_draft or (bool(brief.strip()) and bool(os.getenv("BRAVE_SEARCH_API_KEY")))
-if not ready:
-    st.info("Add product details and research access, or explicitly choose a hypothetical draft.")
-button_slot = st.empty()
-if button_slot.button("Execute objective", disabled=not ready):
-    st.session_state.pop("outputs", None)
-    st.session_state.pop("reviewed", None)
-    if not objective.strip() or (not mock and "openrouter.ai" in base and not key):
-        st.error("Enter an objective and any required API key.")
-    else:
-        outputs = []
-        button_slot.empty()
-        button_slot.button("Campaign in progress", disabled=True, key="running_button")
-        progress = st.empty()
-        started = time.monotonic()
-        try:
-            with st.spinner("Preparing your campaign; model responses may take a minute"):
-                for role, result in run(objective + "\\nProduct brief: " + brief + ("\\nHypothetical draft permitted; label assumptions." if allow_draft else ""), make_gateway(base, model, key, mock), mock):
-                    outputs.append((role, result))
-                    st.session_state["outputs"] = outputs
-                    progress.info(f"Campaign work updates received: {len(outputs)}. Elapsed: {int(time.monotonic()-started)} seconds. Preparing the next result.")
-            st.success("Draft workflow completed; human review required.")
-        except Exception as exc:
-            stage = outputs[-1][0] if outputs else "Planning / connection"
-            detail = safe_error(exc)
-            logging.error("Workflow stopped after %s: %s: %s", stage, type(exc).__name__, detail)
-            st.error(f"Workflow stopped after {stage}: {type(exc).__name__}: {detail}. Partial drafts may be available.")
-        finally:
-            button_slot.empty()
-            st.button("Ready for another campaign", key="reset_run")
-if "outputs" in st.session_state:
-    for role, result in st.session_state["outputs"]:
-        with st.expander(role, expanded=True):
-            st.text(result)
-    st.checkbox("Human review completed (no external action)", key="reviewed")
-    st.download_button("Export drafts", "\n\n".join(role+"\n"+result for role,result in st.session_state["outputs"]), "campaign.md")
+    st.info("Independent market research is unavailable. You can still prepare an illustrative campaign.")
+ready = bool(objective.strip()) and (mock or (bool(key) and (allow or (bool(brief.strip()) and bool(os.getenv("BRAVE_SEARCH_API_KEY"))))))
+labels = {"research":"Market research","strategy":"Campaign strategy","seo":"Search visibility","content":"Campaign content","traffic":"Acquisition strategy","analytics":"Measurement plan","conversion":"Conversion improvements","compliance":"Claims and disclosure review","Supervisor":"Campaign summary"}
+folder = Path.home()/".marketing-workbench"
+fingerprint = hashlib.sha256(json.dumps([objective,brief,allow,mock,base,provider]).encode()).hexdigest()
+checkpoint = folder/(fingerprint+".json")
+outputs = []
+if checkpoint.exists():
+    try:
+        outputs = json.loads(checkpoint.read_text())
+    except (OSError, ValueError):
+        st.warning("Previous work could not be opened.")
+def save(items):
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temp = checkpoint.with_suffix(".tmp")
+    fd = os.open(temp, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600)
+    with os.fdopen(fd,"w") as f:
+        json.dump(items,f)
+    temp.replace(checkpoint)
+if outputs:
+    st.info("Previously saved campaign work is available below.")
+slot = st.empty()
+if slot.button("Prepare campaign", disabled=not ready):
+    slot.empty()
+    slot.button("Campaign underway", disabled=True, key="running")
+    progress = st.empty()
+    fresh = []
+    try:
+        for role, result in run(objective+"\nProduct brief: "+brief+("\nIllustrative draft permitted; label assumptions." if allow else ""), make_gateway(base,provider,key,mock),mock):
+            if role == "Progress":
+                progress.info("Preparing the next campaign deliverables.")
+            elif role in labels:
+                fresh.append((role,result))
+                save(fresh)
+                progress.info(labels[role]+" prepared.")
+            elif role == "Run status":
+                status = json.loads(result)["status"]
+                if status == "draft_complete":
+                    progress.success("Campaign draft prepared. Review before use.")
+                else:
+                    progress.warning("Some campaign work remains unfinished. Available drafts are saved.")
+        outputs = fresh or outputs
+    except Exception:
+        logging.exception("Campaign execution failed")
+        progress.warning("Campaign preparation stopped. Available drafts are saved.")
+        outputs = fresh or outputs
+    finally:
+        slot.empty()
+        slot.button("Prepare another campaign", key="again")
+for i,(role,result) in enumerate(outputs):
+    with st.expander(labels.get(role,"Campaign work"), expanded=False):
+        st.markdown(result)
+if outputs:
+    st.download_button("Download campaign drafts", "\n\n".join(labels.get(r,"Campaign work")+"\n"+v for r,v in outputs),"campaign.md")
