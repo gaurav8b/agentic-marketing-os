@@ -25,7 +25,16 @@ async def run(objective, ask, gateway, path, *, approval=None, limit=20):
         raise ValueError("Checkpoint belongs to a different objective")
     if state["status"] == "complete":
         return state
+    if state["status"] in ("running", "uncertain_execution") and state["pending"]:
+        state["status"] = "uncertain_execution"
+        save(path, state)
+        return state
     catalog = await gateway.discover()
+    if not any(v.get("tools") for v in catalog.values()):
+        state["status"] = "authentication_required" if any(v.get("status") == "authentication_required" for v in catalog.values()) else "tools_unavailable"
+        state["catalog_status"] = {k: v.get("status") for k,v in catalog.items()}
+        save(path, state)
+        return state
     for _ in range(limit):
         pending = state["pending"]
         if pending:
@@ -76,16 +85,25 @@ async def run(objective, ask, gateway, path, *, approval=None, limit=20):
                 return state
             save(path, state)
             continue
-        approved = pending is not None and approval == pending
+        approved = state["status"] == "approval_required" and pending is not None and approval == pending
         state.update(status="running", pending=action)
         save(path, state)
-        result = await gateway.invoke(server, tool, args, approved=approved)
+        try:
+            result = await gateway.invoke(server, tool, args, approved=approved)
+        except Exception:
+            state["status"] = "uncertain_execution"
+            save(path, state)
+            return state
         approval = None
         if result.get("status") in ("authentication_required", "approval_required"):
             state["status"] = result["status"]
             save(path, state)
             return state
         state["history"].append({"action": action, "result": result})
+        if approved and result.get("status") != "ok":
+            state["status"] = "uncertain_execution"
+            save(path, state)
+            return state
         state["pending"] = None
         save(path, state)
     state["status"] = "step_limit"
