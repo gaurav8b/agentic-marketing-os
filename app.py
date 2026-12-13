@@ -491,7 +491,7 @@ if not mock:
                             configs[url] = dict(config, read_only_tools=allowed)
                             save(ROOT / "servers.json", configs)
                         st.success(
-                            "Saved. Use Connected tools or Campaign studio. Re-enter private credentials under Service access."
+                            "Saved. Approved read-only tools are available to Affiliate launch and Connected tools. Re-enter private credentials under Service access."
                         )
 guided = False
 if affiliate:
