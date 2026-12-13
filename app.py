@@ -558,6 +558,7 @@ if st.button(
                 records,
                 progress=lambda name: progress.info("Working on " + name.lower()),
                 guided=guided,
+                gateway=ResearchGateway(servers, credentials) if servers else None,
                 **options,
             )
         else:
