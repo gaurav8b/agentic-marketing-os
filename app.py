@@ -23,6 +23,33 @@ with st.sidebar.expander("Service access"):
             st.success("Service available")
         except Exception:
             st.error("Service unavailable. Check your access credential.")
+workflow = st.radio("What would you like to do?", ["Build a real affiliate landing page", "Plan a campaign"])
+if workflow == "Build a real affiliate landing page":
+    from landing_workflow import build
+    import streamlit.components.v1 as components
+    st.write("Create an SEO-ready landing page for an existing product using its actual product information.")
+    product = st.text_input("Product website")
+    affiliate = st.text_input("Your affiliate link")
+    facts = st.text_area("Verified product information (paste from the product website)")
+    st.caption("Search demand and product claims are not independently verified in this version. Publication requires your review.")
+    if st.button("Create landing page", disabled=not (product and affiliate and facts and key)):
+        try:
+            with st.spinner("Preparing your landing page and reviewing its claims"):
+                st.session_state["landing_asset"] = build(product, affiliate, facts, make_gateway(base,provider,key,False))
+        except Exception:
+            logging.exception("Landing preparation failed")
+            st.error("The landing page could not be prepared. Check the supplied information and service access.")
+    if "landing_asset" in st.session_state:
+        asset = st.session_state["landing_asset"]
+        components.html(asset["html"], height=650, scrolling=True)
+        with st.expander("Search visibility plan"):
+            st.write(asset["seo"])
+        with st.expander("Audience analysis"):
+            st.write(asset["audience"])
+        with st.expander("Claims review", expanded=True):
+            st.write(asset["review"])
+        st.download_button("Download landing page for review",asset["html"],"index.html",mime="text/html")
+    st.stop()
 objective = st.text_area("Marketing objective", "Plan an affiliate campaign for a productivity app for freelancers.")
 brief = st.text_area("Product details, website, affiliate terms and target market")
 allow = st.checkbox("Prepare an illustrative campaign if research or product facts are missing")
