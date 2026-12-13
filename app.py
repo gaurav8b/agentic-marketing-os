@@ -23,7 +23,7 @@ with st.sidebar.expander("Service access"):
             st.success("Service available")
         except Exception:
             st.error("Service unavailable. Check your access credential.")
-workflow = st.radio("What would you like to do?", ["Build a real affiliate landing page", "Plan a campaign"])
+workflow = st.radio("Workspace tools", ["Plan a campaign", "Build a real affiliate landing page"])
 if workflow == "Build a real affiliate landing page":
     from landing_workflow import build
     import streamlit.components.v1 as components
@@ -50,7 +50,7 @@ if workflow == "Build a real affiliate landing page":
             st.write(asset["review"])
         st.download_button("Download landing page for review",asset["html"],"index.html",mime="text/html")
     st.stop()
-objective = st.text_area("Marketing objective", "Plan an affiliate campaign for a productivity app for freelancers.")
+objective = st.text_area("Marketing objective", "Find a promising affiliate product using verified public information. Evaluate its commission terms, audience demand and competition. Prepare a landing page, search visibility plan for Bing, and alternative traffic acquisition plan. Identify any missing access or approvals before publication or spending. Do not invent facts or claim actions were completed when they were not.")
 brief = st.text_area("Product details, website, affiliate terms and target market")
 allow = st.checkbox("Prepare an illustrative campaign if research or product facts are missing")
 if not mock and not os.getenv("BRAVE_SEARCH_API_KEY"):
