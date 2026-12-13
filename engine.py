@@ -16,8 +16,13 @@ def validate(plan):
             raise ValueError("Unknown specialist")
         ident = task.get("id")
         deps = task.get("depends_on", [])
-        if not isinstance(ident, str) or ident in seen or not isinstance(deps, list) or any(d not in seen for d in deps):
-            raise ValueError("Invalid task dependencies")
+        if not isinstance(ident, str) or not ident.strip() or ident in seen:
+            raise ValueError(f"Task id must be a unique nonempty string: {ident!r}")
+        if not isinstance(deps, list):
+            raise ValueError(f"Task {ident!r}: depends_on must be a list")
+        for d in deps:
+            if not isinstance(d, str) or d not in seen:
+                raise ValueError(f"Task {ident!r}: dependency {d!r} must be an earlier string id")
         if not isinstance(task.get("task"), str) or not task["task"].strip():
             raise ValueError("Missing task")
         seen.add(ident)
@@ -40,8 +45,23 @@ def run(objective, ask, mock=False):
         plan = [{"id":str(i), "agent":a, "task":s, "depends_on":[str(i-1)] if i else []}
                 for i,(a,s) in enumerate(AGENTS.items())]
     else:
-        raw = ask("Planner", "Return only a JSON array of tasks with id, agent, task, depends_on. Choose relevant agents from: "+json.dumps(AGENTS)+". Dependencies must precede tasks. Maximum 12. Include compliance for campaign drafts.", objective)
-        plan = json.loads(raw.strip().removeprefix("```json").removesuffix("```").strip())
+        skill = ("Return only a JSON array of 1–12 tasks with id, agent, task, depends_on. "
+                 "Use unique string ids and arrays of string ids for dependencies. "
+                 "Every dependency must refer to an earlier task; first task has []. "
+                 "Example: " + json.dumps([{"id":"1","agent":"research","task":"Research audience","depends_on":[]},{"id":"2","agent":"strategy","task":"Define strategy","depends_on":["1"]}]) +
+                 ". Choose relevant agents from: " + json.dumps(AGENTS) + ". Include compliance for campaign drafts.")
+        prompt = objective
+        for attempt in range(3):
+            raw = ask("Planner", skill, prompt)
+            try:
+                plan = json.loads(raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip())
+                validate(plan)
+                break
+            except (ValueError, TypeError) as exc:
+                yield "Planning diagnostic", f"Attempt {attempt+1}/3 rejected: {exc}"
+                if attempt == 2:
+                    raise ValueError(f"Planning failed after 3 attempts: {exc}") from exc
+                prompt = json.dumps({"objective":objective,"invalid_plan":raw[:16000],"validation_error":str(exc),"instruction":"Repair the plan and return the complete corrected JSON array only."})
     validate(plan)
     yield "Plan", json.dumps(plan, indent=2)
     results = {}
