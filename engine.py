@@ -88,11 +88,21 @@ def run(objective, ask, mock=False, checkpoint=None, persist=None):
         skill = AGENTS[task["agent"]] + " " + SKILLS[task["agent"]]
         if task["agent"] in {"strategy","analytics","conversion"}:
             prompt += "\nIllustrative economics, not actual performance: " + json.dumps(campaign_math(1000,0.02,25,100))
+        if not mock and task["agent"] in {"research","seo"} and evidence.get("status") != "ok" and not evidence.get("sources"):
+            raise RuntimeError("Required research evidence unavailable")
         result = ask(task["agent"], skill, prompt)
         if not result.strip():
             result = ask(task["agent"], skill, prompt + "\nReturn the requested marketing deliverable directly.")
         if not result.strip():
             raise ValueError("Empty draft")
+        if not mock:
+            for attempt in range(3):
+                assessment = evaluate(ask, objective, task, result, evidence)
+                if assessment["passed"]:
+                    break
+                if attempt == 2:
+                    raise RuntimeError("Draft failed quality review: " + "; ".join(assessment["defects"]))
+                result = ask(task["agent"], skill, prompt + "\nRevise this draft to address review defects: " + json.dumps({"draft":result,"review":assessment}))
         return result, evidence
     pending = {t["id"]:t for t in plan if t["id"] not in results}
     failures = {}
