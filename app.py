@@ -23,32 +23,64 @@ with st.sidebar.expander("Service access"):
             st.success("Service available")
         except Exception:
             st.error("Service unavailable. Check your access credential.")
-workflow = st.radio("Workspace tools", ["Plan a campaign", "Build a real affiliate landing page"])
-if workflow == "Build a real affiliate landing page":
-    from landing_workflow import build
+workflow = st.radio("Workspace tools", ["Affiliate execution", "Plan a campaign"])
+if workflow == "Affiliate execution":
+    from affiliate_execution import discover, prepare
+    from execution_tools import deploy_cloudflare, fetch
     import streamlit.components.v1 as components
-    st.write("Create an SEO-ready landing page for an existing product using its actual product information.")
-    product = st.text_input("Product website")
-    affiliate = st.text_input("Your affiliate link")
-    facts = st.text_area("Verified product information (paste from the product website)")
-    st.caption("Search demand and product claims are not independently verified in this version. Publication requires your review.")
-    if st.button("Create landing page", disabled=not (product and affiliate and facts and key)):
+    import io, zipfile
+    goal = st.text_area("Marketing objective", "Find a promising affiliate product, create a landing page optimized for Bing and identify organic traffic opportunities.")
+    product = st.text_input("Product website (optional)",key="product_url")
+    affiliate = st.text_input("Your affiliate link (if available)")
+    project = st.text_input("Hosting project (optional)")
+    if st.button("Research affiliate opportunities",disabled=not bool(key)):
         try:
-            with st.spinner("Preparing your landing page and reviewing its claims"):
-                st.session_state["landing_asset"] = build(product, affiliate, facts, make_gateway(base,provider,key,False))
+            with st.spinner("Researching real affiliate offers"):
+                st.session_state["offers"] = discover(goal,make_gateway(base,provider,key,False))
         except Exception:
-            logging.exception("Landing preparation failed")
-            st.error("The landing page could not be prepared. Check the supplied information and service access.")
-    if "landing_asset" in st.session_state:
-        asset = st.session_state["landing_asset"]
-        components.html(asset["html"], height=650, scrolling=True)
-        with st.expander("Search visibility plan"):
-            st.write(asset["seo"])
-        with st.expander("Audience analysis"):
-            st.write(asset["audience"])
-        with st.expander("Claims review", expanded=True):
-            st.write(asset["review"])
-        st.download_button("Download landing page for review",asset["html"],"index.html",mime="text/html")
+            logging.exception("Discovery failed")
+            st.warning("Research could not be completed. Check market research access or supply a product website.")
+    if "offers" in st.session_state:
+        st.markdown(st.session_state["offers"]["recommendation"])
+        with st.expander("Research sources"):
+            for source in st.session_state["offers"]["sources"]:
+                st.write(source["url"])
+    if not affiliate:
+        st.info("A valid referral link is needed before preparing a revenue-generating page.")
+    if st.button("Prepare website and marketing materials",disabled=not bool(product and affiliate and key)):
+        st.session_state.pop("execution_asset",None)
+        try:
+            with st.spinner("Reading product information and preparing marketing materials"):
+                st.session_state["execution_asset"]=prepare(goal,product,affiliate,make_gateway(base,provider,key,False), "https://"+project+".pages.dev" if project else "")
+                st.session_state["asset_inputs"]=(goal,product,affiliate,project)
+        except Exception:
+            logging.exception("Preparation failed")
+            st.warning("Preparation stopped. Check the product website and service access.")
+    if "execution_asset" in st.session_state and st.session_state.get("asset_inputs")== (goal,product,affiliate,project):
+        asset=st.session_state["execution_asset"]
+        components.html(asset["html"],height=650,scrolling=True)
+        for label,k in [("Search visibility","seo"),("Marketing collateral","collateral"),("Traffic opportunities","traffic"),("Claims review","review")]:
+            with st.expander(label):
+                st.write(asset[k])
+        buffer=io.BytesIO()
+        with zipfile.ZipFile(buffer,"w") as z:
+            for name,content in asset["files"].items():
+                z.writestr(name,content)
+        st.download_button("Download website",buffer.getvalue(),"website.zip")
+        approved=st.checkbox("I reviewed the claims and approve publication to this hosting project")
+        if st.button("Publish website",disabled=not (approved and project)):
+            try:
+                receipt=deploy_cloudflare(asset["files"],project,approved)
+                url="https://"+project+".pages.dev/"
+                live=fetch(url)
+                if asset["html"].strip()!=live.strip():
+                    st.warning("Publication submitted, but the live page could not be matched to this version.")
+                else:
+                    st.success("Published website verified: "+url)
+            except Exception:
+                logging.exception("Publication failed")
+                st.warning("Publication could not be verified. Check hosting access and project settings.")
+        st.caption("Bing indexing submission is not connected. No paid advertising is enabled.")
     st.stop()
 objective = st.text_area("Marketing objective", "Find a promising affiliate product using verified public information. Evaluate its commission terms, audience demand and competition. Prepare a landing page, search visibility plan for Bing, and alternative traffic acquisition plan. Identify any missing access or approvals before publication or spending. Do not invent facts or claim actions were completed when they were not.")
 brief = st.text_area("Product details, website, affiliate terms and target market")
