@@ -1,0 +1,7 @@
+# Continuous optimization
+
+Daily: collect authorized analytics, Bing impressions and clicks, site availability, referral clicks and affiliate conversions/revenue where available. Persist dated observations and distinguish missing data from zero. Weekly: compare comparable periods, evaluate demand, competition, funnel bottlenecks and alternative traffic opportunities. Use sample-size-aware analysis; do not infer causality from uncontrolled changes. Maintain versioned hypotheses, experiments, evidence and outcomes. Route improvements to relevant specialists through the general orchestrator. Preview changes, recheck claims and SEO, obtain publication and spending approval unless explicitly preauthorized, verify deployment and support rollback. Do not replace a product solely because early traffic is low. Keep credentials outside project files. Schedule runs only after the user authorizes connections and scheduling; prevent overlapping runs. Report business outcomes and actual known dollar costs, not internal mechanics.
+
+Acceptance: test missing analytics, low traffic, low conversion, missing revenue attribution, insufficient sample size, outages, recovery, rejected approval and rollback. Never fabricate metrics or claim monitoring is active without a working scheduler and data connection.
+
+Status: specification only; scheduler, analytics connectors and optimization execution not yet implemented.
