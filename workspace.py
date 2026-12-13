@@ -1,6 +1,7 @@
 """Project-local, resumable graph for read-only work and local deliverables."""
 
-import json
+import json, time
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from pathlib import Path
 from filelock import FileLock
@@ -24,6 +25,18 @@ def execute(path, goal, jobs, progress=lambda _: None, *, recovery=None):
         if state["goal"] != goal:
             raise ValueError("Different project")
         results = state["results"]
+        events = state.setdefault("events", [])
+
+        def event(name, status):
+            events.append(
+                dict(
+                    task=name, status=status, at=datetime.now(timezone.utc).isoformat()
+                )
+            )
+            del events[:-200]
+
+        retried = set()
+        state["status"] = "running"
         jobs = dict(jobs)
         alternatives = dict(recovery or {})
         pending = set(jobs) - results.keys()
@@ -34,6 +47,8 @@ def execute(path, goal, jobs, progress=lambda _: None, *, recovery=None):
                 for name in list(pending):
                     deps, fn = jobs[name]
                     if all(k in results for k in deps):
+                        event(name, "Started")
+                        save(path, state)
                         progress(name)
                         running[pool.submit(fn, {k: results[k] for k in deps})] = name
                         pending.remove(name)
@@ -44,12 +59,24 @@ def execute(path, goal, jobs, progress=lambda _: None, *, recovery=None):
                     try:
                         results[name] = future.result()
                         errors.pop(name, None)
+                        event(name, "Completed")
                     except NeedInput as e:
                         errors[name] = str(e)
                         if name in alternatives:
+                            event(name, "Using alternate research method")
                             jobs[name] = alternatives.pop(name)
                             pending.add(name)
                     except Exception as e:
+                        if name not in retried and (
+                            isinstance(e, (TimeoutError, ConnectionError))
+                            or getattr(e, "status_code", None) in (502, 503, 504)
+                        ):
+                            retried.add(name)
+                            event(name, "Transient failure, retrying once")
+                            save(path, state)
+                            pending.add(name)
+                            time.sleep(0.5)
+                            continue
                         messages = {
                             401: "Reconnect the service under Service access and resume.",
                             403: "This connection lacks permission. Check Service access.",
@@ -68,6 +95,8 @@ def execute(path, goal, jobs, progress=lambda _: None, *, recovery=None):
                             errors[name] = (
                                 "The service timed out. Your research is saved. Resume or choose another free model."
                             )
+                    if name in errors and name not in pending:
+                        event(name, "Paused")
                     save(path, state)
         state["status"] = "paused" if pending or errors else "ready"
         save(path, state)

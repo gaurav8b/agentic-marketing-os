@@ -4,6 +4,7 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from threading import Lock
+from intelligence import retrieve
 from evaluation import evaluate
 from agents import AGENTS
 from tools_registry import research_context
@@ -155,8 +156,22 @@ def run(
             and not evidence.get("sources")
         ):
             raise RuntimeError("Required research evidence unavailable")
+        shared = [
+            p
+            for d in task.get("depends_on", [])
+            for p in evidence_by_task.get(d, {}).get("sources", [])
+            if p.get("text") and p.get("url")
+        ]
+        evidence["retrieved"] = retrieve(
+            shared
+            + [
+                p for p in evidence.get("sources", []) if p.get("text") and p.get("url")
+            ],
+            task["task"],
+        )
         prompt = json.dumps(
             {
+                "retrieved_passages": evidence["retrieved"],
                 "objective": objective,
                 "task": task["task"],
                 "prior_drafts": context,

@@ -10,7 +10,9 @@ from affiliate_execution import campaign
 from autonomous import run as act, save
 from engine import run
 from gateway import make_gateway
-from mcp_gateway import ResearchGateway
+from mcp_gateway import ResearchGateway, MCPGateway
+from connections import needs, registry
+from intelligence import channel_report, network_history
 from learning import MODES, recall
 from monitor import ROOT, tick
 from publishing import package, host, digest, publish
@@ -67,7 +69,7 @@ def observe(folder, version):
         st.json(data)
 
 
-def show_site(asset, folder):
+def show_site(asset, folder, program):
     st.subheader("Review your website")
     components.html(asset["html"], height=580, scrolling=True)
     for label, k in [
@@ -101,6 +103,12 @@ def show_site(asset, folder):
     st.caption(
         "The preview uses the product website. Enter your own referral link to prepare a release."
     )
+    if (
+        load(folder / "enrollment.json").get("program") != program
+        or load(folder / "enrollment.json").get("status") != "Approved by merchant"
+    ):
+        st.info("Confirm your program approval above before attaching your link.")
+        return
     link = st.text_input("Affiliate link", key="link" + folder.name)
     if not link:
         return
@@ -300,6 +308,57 @@ elif not servers:
     )
 if not goal:
     st.stop()
+if not mock:
+    with st.expander("Find and connect research services"):
+        categories = needs(goal + (" affiliate Bing" if affiliate else ""))
+        st.caption(
+            "Suggested capabilities · "
+            + ", ".join(categories)
+            + ". Only generic capability names go to the public registry. Check provider ownership before connecting."
+        )
+        if st.button("Find compatible services"):
+            matches = {}
+            for category in categories:
+                try:
+                    matches.update(registry(category))
+                except Exception:
+                    st.warning("Registry unavailable for " + category)
+            st.session_state["matches"] = matches
+        matches = st.session_state.get("matches", {})
+        if matches:
+            url = st.selectbox("Provider endpoint", list(matches))
+            st.text(matches[url])
+            if st.checkbox("I trust this provider and authorize listing its tools"):
+                token = st.text_input(
+                    "Optional bearer credential for this provider",
+                    type="password",
+                    key=identity(url),
+                )
+                config = {"url": url}
+                if token:
+                    config["token_env"] = "MARKETING_MCP_" + identity(url)[:16]
+                if st.button("Inspect available tools"):
+                    catalog = asyncio.run(
+                        MCPGateway({url: config}, {url: token}).discover()
+                    )[url]
+                    if catalog["status"] == "ok":
+                        st.session_state["catalog" + url] = catalog["tools"]
+                    else:
+                        st.warning("Unable to connect. Check access with the provider.")
+                catalog = st.session_state.get("catalog" + url, [])
+                if catalog:
+                    allowed = st.multiselect(
+                        "Authorize only free, read-only tools",
+                        [t["name"] for t in catalog],
+                    )
+                    if st.button("Save connection", disabled=not allowed):
+                        with FileLock(str(ROOT / "servers.lock")):
+                            configs = load(ROOT / "servers.json")
+                            configs[url] = dict(config, read_only_tools=allowed)
+                            save(ROOT / "servers.json", configs)
+                        st.success(
+                            "Saved. Use Connected tools or Campaign studio. Re-enter private credentials under Service access."
+                        )
 folder = ROOT / identity(mode, goal, options, records)
 folder.mkdir(mode=0o700, exist_ok=True)
 path = folder / "state.json"
@@ -400,6 +459,9 @@ if st.button(
         )
 results = state.get("results", {})
 if affiliate:
+    if state.get("events"):
+        with st.expander("Project activity"):
+            st.dataframe(state["events"][-25:])
     for name, reason in state.get("errors", {}).items():
         st.warning(name + " • " + reason)
     for name in ("Programs", "Merchant terms", "Market", "Bing US"):
@@ -436,6 +498,58 @@ if affiliate:
     if "Recommendation" in results:
         choice = results["Recommendation"]
         st.subheader(choice["selected"]["name"])
+        program = choice["selected"]["commission"]["url"]
+        enrollment = folder / "enrollment.json"
+        with st.expander("Join the affiliate program"):
+            st.link_button("Open merchant application and terms", program)
+            st.write(
+                "Prepare your audience, publishing channels, original content and disclosure approach. Complete account setup and accept terms directly with the merchant."
+            )
+            stages = [
+                "Not applied",
+                "Awaiting decision",
+                "Approved by merchant",
+                "Declined",
+            ]
+            previous = load(enrollment)
+            status = st.selectbox(
+                "Your reported enrollment status",
+                stages,
+                index=(
+                    stages.index(previous["status"])
+                    if previous.get("program") == program
+                    else 0
+                ),
+                key=identity(folder.name, program),
+            )
+            if st.button("Save enrollment status"):
+                save(enrollment, dict(program=program, status=status))
+                st.rerun()
+        with st.expander("Measure affiliate results by channel"):
+            st.caption(
+                "Upload one row per date and channel with columns date, channel, clicks, approved_orders, net_usd. Each upload replaces the previous snapshot for this campaign."
+            )
+            uploaded = st.file_uploader("Network report", type="csv", key=folder.name)
+            if uploaded and st.button("Import performance"):
+                try:
+                    report = channel_report(uploaded.getvalue())
+                    save(
+                        folder / "network.json",
+                        dict(report, goal=goal, program=program),
+                    )
+                except Exception:
+                    st.warning("Check dates, column names, numbers and duplicate rows.")
+            network = load(folder / "network.json")
+            if network:
+                st.caption(
+                    network["origin"]
+                    + " · "
+                    + network["start"]
+                    + " to "
+                    + network["end"]
+                )
+                st.dataframe(network["channels"])
+
         report = choice["report"]
         st.write(report["reason"])
         with st.expander("Compare affiliate terms"):
@@ -468,10 +582,17 @@ if affiliate:
                 "recommendation.json",
             )
     if "Website" in results:
-        history = recall(ROOT, goal)
+        history = recall(ROOT, goal) + network_history(ROOT, goal)
         if history:
             with st.expander("Optimize from weekly results"):
-                st.write(history[0]["weekly"]["suggested_test"])
+                st.write(
+                    history[0]
+                    .get("weekly", {})
+                    .get(
+                        "suggested_test",
+                        "Review click and commission differences before changing traffic allocation.",
+                    )
+                )
                 st.caption(
                     "Creates a separate draft using your saved research. Your current website stays unchanged."
                 )
@@ -509,7 +630,7 @@ if affiliate:
                         archive(replacement["files"]),
                         "revision.zip",
                     )
-        show_site(results["Website"], folder)
+        show_site(results["Website"], folder, program)
     if state and st.button(
         "Refresh research and rebuild", disabled=(folder / "release.json").exists()
     ):
