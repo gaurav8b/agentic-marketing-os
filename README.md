@@ -2,22 +2,58 @@
 
 A local, single-operator Streamlit workbench for evidence-based marketing. Live runs can stop with partial results. Review the sources and claims before using any draft.
 
-## Run
+## Quick start (current pilot)
 
-Use Python 3.11+ and Git. From the repository directory run `bash install.sh` on macOS/Linux or `install.bat` on Windows. To run on loopback explicitly or repeat tests from an installed checkout:
+Use Python 3.11+ and Git. You need access to this private GitHub repository and your own OpenRouter API key.
+
+On macOS, open Terminal:
 
 ```sh
-.venv/bin/python -m unittest -v
-.venv/bin/python -m streamlit run app.py --server.address 127.0.0.1
+git clone --branch fix/category-search-validation https://github.com/gaurav8b/agentic-marketing-os.git
+cd agentic-marketing-os
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m streamlit run app.py --server.address ::1 --server.port 8502
 ```
 
-On Windows use `.venv\Scripts\python.exe`. Keep this application private. The local workspace has no multi-user login or tenant isolation.
+Keep that terminal running. Open another terminal tab (Command+T) and run:
+
+```sh
+open 'http://[::1]:8502'
+```
+
+On Linux use the same Python commands; open the bracketed URL manually. On Windows use `.venv\Scripts\python.exe` instead of `.venv/bin/python` after creating the environment with `py -3 -m venv .venv`. If IPv6 is unavailable, use `--server.address 127.0.0.1` and open http://127.0.0.1:8502.
+
+### Update an existing checkout
+
+Stop Streamlit with Control+C (not Control+Z), then run:
+
+```sh
+git fetch origin
+git switch fix/category-search-validation
+git pull --ff-only origin fix/category-search-validation
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m streamlit run app.py --server.address ::1 --server.port 8502
+```
+
+If the port is occupied, stop the previous process or use port 8503 in both the command and browser URL. If Git reports conflicts, do not overwrite local changes.
+
+### First affiliate campaign
+
+1. Under Service access enter your OpenRouter key and check connection.
+2. Select Affiliate launch. To clear previous campaigns, open Reset project memory in the sidebar, confirm and click Start Fresh. Stop other app instances and monitoring workers first. Old campaigns are archived under the workspace's .archive directory; connections and brand profiles remain.
+3. Enter Weight Loss or another category. Leave optional fields blank and click Start.
+4. Review the recommended merchant, quoted commission and terms, then the website preview and downloadable content when available.
+
+Bing US observations and market reports are no longer mandatory. Public search and model availability can still cause partial runs. The pilot has reached recommendation and website generation in a live user run; a final error was reported and complete end-to-end success is not yet established. Publishing is optional and not needed for this test. Keep the application private; there is no multi-user login or tenant isolation.
+
+Offline tests: `.venv/bin/python -m unittest -v` (some older expectations may still reflect the previous research workflow).
 
 ## Workspaces
 
 - **Campaign studio** creates a validated dependency graph from a goal. Independent specialists run concurrently. Research tasks can use configured MCP tools, then fall back to public search and page reads. Review failures trigger bounded revision. A failed reviewer leaves work incomplete. Scores are model judgments.
 - **Connected tools** discovers the operator's allowed tools and chooses calls based on the goal and previous results. The reviewer checks the resulting answer against tool receipts. No write tools are exposed in the UI.
-- **Affiliate launch** starts with a product or category. Program pages, market reports and Bing US observations are collected independently. The recommendation must cite exact source passages for commission, terms, demand, growth and competition. The model judges official status, relevance, interpretation and conflicts. Quotation matching alone cannot establish these. The default product source is the program site's homepage. Supply the actual product URL under optional sources if these differ.
+- **Affiliate launch** starts with a product or category. Program discovery and merchant terms are collected before recommendation. The recommendation must cite source passages for commission and terms; market evidence is optional. The model judges official status, relevance, interpretation and conflicts. Quotation matching alone cannot establish these. The default product source is the program site's homepage. Supply the actual product URL under optional sources if these differ.
 - **Practice** exercises draft generation with clearly labeled placeholders offline.
 
 Use **Service access** to connect a free OpenRouter model or a trusted local OpenAI-compatible service. You can also set `OPENROUTER_API_KEY` before launch. Authorization happens through credentials for existing accounts. No account creation or browser OAuth flow is included. Never enter keys in an objective or commit them. Public queries go to configured search services, and connected models receive objectives and evidence. Avoid confidential inputs. Use only connections that incur no additional charges. The application cannot verify third-party billing settings.
