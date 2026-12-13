@@ -30,7 +30,9 @@ def validate(plan):
         seen.add(ident)
     return plan
 
-def run(objective, ask, mock=False):
+def run(objective, ask, mock=False, checkpoint=None, persist=None):
+    checkpoint = checkpoint or {}
+    persist = persist or (lambda state: None)
     started = time.monotonic()
     calls = 0
     original_ask = ask
@@ -45,7 +47,9 @@ def run(objective, ask, mock=False):
     assessments = {}
     evidence_by_task = {}
     # Planner chooses a subset of the pool and orders its dependencies.
-    if mock:
+    if checkpoint.get('plan'):
+        plan = checkpoint['plan']
+    elif mock:
         plan = [{"id":str(i), "agent":a, "task":s, "depends_on":[str(i-1)] if i else []}
                 for i,(a,s) in enumerate(AGENTS.items())]
     else:
@@ -69,17 +73,26 @@ def run(objective, ask, mock=False):
                 prompt = json.dumps({"objective":objective,"invalid_plan":raw[:16000],"validation_error":str(exc),"instruction":"Repair the plan and return the complete corrected JSON array only."})
     validate(plan)
     yield "Plan", json.dumps(plan, indent=2)
-    results = {}
+    results = {k:v for k,v in checkpoint.get('results', {}).items() if k in {t['id'] for t in plan}}
+    def save():
+        persist({'plan':plan,'results':results,'evidence':evidence_by_task})
+    evidence_by_task.update(checkpoint.get('evidence', {}))
+    save()
+    for task in plan:
+        if task['id'] in results:
+            yield task['agent'], results[task['id']]
     def execute(task):
         context = {d:results[d] for d in task.get("depends_on", [])}
         evidence = research_context(task["agent"], objective, task["task"], mock)
         prompt = json.dumps({"objective":objective,"task":task["task"],"prior_drafts":context,"search_evidence":evidence.get("sources", []),"instruction":"Label assumptions. Cite only supplied sources. Produce concise useful marketing work. Do not mention implementation, agents, models, API keys or tokens. Never invent product claims or spend."})
         skill = AGENTS[task["agent"]] + " " + SKILLS[task["agent"]]
+        if task["agent"] in {"strategy","analytics","conversion"}:
+            prompt += "\nIllustrative economics, not actual performance: " + json.dumps(campaign_math(1000,0.02,25,100))
         result = ask(task["agent"], skill, prompt)
         if not result.strip():
             raise ValueError("Empty draft")
         return result, evidence
-    pending = {t["id"]:t for t in plan}
+    pending = {t["id"]:t for t in plan if t["id"] not in results}
     failures = {}
     with ThreadPoolExecutor(max_workers=3) as pool:
         while pending:
@@ -98,6 +111,7 @@ def run(objective, ask, mock=False):
                     result, evidence = future.result()
                     results[ident] = result
                     evidence_by_task[ident] = evidence
+                    save()
                     yield task["agent"], result
                 except Exception as exc:
                     failures[ident] = type(exc).__name__
@@ -109,6 +123,9 @@ def run(objective, ask, mock=False):
     try:
         draft = ask("Supervisor", "Consolidate drafts, identify missing evidence and next actions. Review claims and affiliate disclosures. Distinguish assumptions from facts. Use marketing language only. Do not claim publication or real-world results.", context)
     except Exception:
+        yield "Run status", json.dumps({"status":"incomplete","human_review_required":True})
+        return
+    if not draft.strip():
         yield "Run status", json.dumps({"status":"incomplete","human_review_required":True})
         return
     yield "Supervisor", draft
