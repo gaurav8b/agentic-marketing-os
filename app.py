@@ -3,6 +3,8 @@
 from urllib.parse import urlsplit
 import asyncio, csv, hashlib, io, json, os, zipfile
 from pathlib import Path
+from contextlib import ExitStack
+from uuid import uuid4
 from filelock import FileLock, Timeout
 import streamlit as st
 import streamlit.components.v1 as components
@@ -298,6 +300,27 @@ with st.sidebar:
                 st.success("Connected")
             except Exception:
                 st.error("Check access and model availability.")
+    with st.expander("Reset project memory"):
+        st.caption("Archive all saved campaigns and checkpoints. Connections and brand profiles stay. Stop other app instances and monitoring workers first.")
+        confirmed = st.checkbox("I want to start with no saved projects")
+        if st.button("Start Fresh", disabled=not confirmed):
+            projects = [p for p in ROOT.iterdir() if p.is_dir() and not p.is_symlink()
+                        and len(p.name) == 64 and all(c in "0123456789abcdef" for c in p.name)]
+            try:
+                with ExitStack() as locks:
+                    for project in projects:
+                        locks.enter_context(FileLock(str(project / "state.json") + ".lock", timeout=0))
+                    backup = ROOT / ".archive" / uuid4().hex
+                    backup.mkdir(parents=True, mode=0o700)
+                    for project in projects:
+                        project.rename(backup / project.name)
+            except (Timeout, OSError):
+                st.error("Reset could not finish. Stop other instances and check the archive before retrying.")
+            else:
+                for name in list(st.session_state):
+                    if name.startswith(("goal", "revision_goal", "changes")):
+                        del st.session_state[name]
+                st.rerun()
     st.caption("No ad purchases. Use existing free or non-metered services only.")
     if not ask:
         st.info(
@@ -491,7 +514,7 @@ if not mock:
                             configs[url] = dict(config, read_only_tools=allowed)
                             save(ROOT / "servers.json", configs)
                         st.success(
-                            "Saved. Use Connected tools or Campaign studio. Re-enter private credentials under Service access."
+                            "Saved. Approved read-only tools are available to Affiliate launch and Connected tools. Re-enter private credentials under Service access."
                         )
 guided = False
 if affiliate:
@@ -558,6 +581,7 @@ if st.button(
                 records,
                 progress=lambda name: progress.info("Working on " + name.lower()),
                 guided=guided,
+                gateway=ResearchGateway(servers, credentials) if servers else None,
                 **options,
             )
         else:
@@ -738,11 +762,15 @@ if affiliate:
                     st.write(page["url"])
                     st.caption("Read " + page.get("observed", "date unavailable")[:10])
                 for sample in group.get("samples", []):
-                    st.link_button("Search for " + sample["query"], sample["source"])
+                    provider = sample.get("provider", "Bing US")
+                    if sample.get("source"):
+                        label = "Open Bing query" if provider == "Bing US" else "Open first result"
+                        st.link_button(label, sample["source"])
                     st.caption(
-                        "Observed "
+                        provider
+                        + " · observed "
                         + sample["observed"][:10]
-                        + " · positions in the sampled organic listings"
+                        + " · provider-specific result positions; not search volume"
                     )
                     for hit in sample["sources"]:
                         st.write(f"Position {hit['position']} · {hit['title']}")
@@ -860,13 +888,16 @@ if affiliate:
                 st.text(offer["commission"]["quote"])
                 st.text(offer["terms"]["quote"])
                 st.write(offer["commission"]["url"])
-        with st.expander("Demand, growth and competition"):
-            for topic in ("demand", "growth", "competition"):
-                st.subheader(topic.capitalize())
-                st.write(report[topic]["analysis"])
-                st.write(report[topic]["url"])
-        st.subheader("Bing US opportunities")
-        st.write(report["bing_analysis"])
+        if any(topic in report for topic in ("demand", "growth", "competition")):
+            with st.expander("Demand, growth and competition"):
+                for topic in ("demand", "growth", "competition"):
+                    if isinstance(report.get(topic), dict):
+                        st.subheader(topic.capitalize())
+                        st.write(report[topic].get("analysis", ""))
+                        st.write(report[topic].get("url", ""))
+        if report.get("bing_analysis"):
+            with st.expander("Optional search observations"):
+                st.write(report["bing_analysis"])
         st.info(report["limitations"])
         with st.expander("Recommendation review"):
             st.caption(
